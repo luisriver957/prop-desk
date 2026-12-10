@@ -34,6 +34,9 @@ const LEAGUES = {
       player_rush_reception_yds: ["Rush + rec yards", s => (s.rushing_yards ?? 0) + (s.receiving_yards ?? 0)],
     },
     played: s => true,
+    // A teammate counts as "key" if his recent average reaches one of these.
+    key: s => (s.passing_yards ?? 0) >= 150 || (s.rushing_yards ?? 0) >= 45 || (s.receiving_yards ?? 0) >= 45,
+    recentDays: 16,
   },
   NBA: {
     sport: "basketball_nba", windowH: 30, statsPath: "/v1/stats",
@@ -47,6 +50,8 @@ const LEAGUES = {
       player_points_rebounds_assists: ["Pts + reb + ast", s => (s.pts ?? 0) + (s.reb ?? 0) + (s.ast ?? 0)],
     },
     played: s => parseInt(String(s.min || "0"), 10) > 0,
+    key: s => (s.pts ?? 0) >= 15,
+    recentDays: 10,
   },
 };
 
@@ -141,13 +146,14 @@ async function pullOdds(L, lg) {
 // ---------- stats + injuries ----------
 async function pullPlayers(L, lg, names) {
   const active = await bdlAll(L.activePath);
-  const byName = new Map(), byLast = new Map(), teams = {};
+  const byName = new Map(), byLast = new Map(), teams = {}, teamById = {};
   for (const p of active) {
     const full = norm(p.first_name + " " + p.last_name);
     byName.set(full, p);
     const key = norm(p.last_name) + "|" + norm(p.first_name)[0];
     byLast.set(key, byLast.has(key) ? null : p); // null = ambiguous
     if (p.team?.full_name) teams[p.team.full_name] = p.team.abbreviation;
+    if (p.team?.id) teamById[p.team.id] = p.team.abbreviation;
   }
   const match = {};
   for (const n of names) {
@@ -169,7 +175,29 @@ async function pullPlayers(L, lg, names) {
   try { inj = await bdlAll(L.injPath, {}, 20); } catch (e) { warnings.push(`${lg} injuries: ${e.message}`); }
   const injuries = {};
   for (const x of inj) if (x.player?.id) injuries[x.player.id] = { status: x.status, note: x.comment || x.description || "", ret: x.return_date || null };
-  return { match, games, injuries, teams };
+
+  // Key teammates who are out now but were playing recently: their absence isn't in the recent numbers yet.
+  const keyOut = {};
+  try {
+    const outs = inj.filter(x => x.player?.id && /^(out|doubtful|ir|injured reserve|suspended)/i.test(x.status || ""));
+    const outIds = outs.map(x => x.player.id);
+    const outGames = {};
+    for (let i = 0; i < outIds.length; i += 25) {
+      const rows = await bdlAll(L.statsPath, { "player_ids[]": outIds.slice(i, i + 25), "seasons[]": [season] }, 15);
+      for (const s of rows) if (s.player?.id && L.played(s)) (outGames[s.player.id] ||= []).push(s);
+    }
+    const cutoff = Date.now() - L.recentDays * 864e5;
+    for (const x of outs) {
+      const g = (outGames[x.player.id] || []).sort((a, b) => String(a.game?.date).localeCompare(String(b.game?.date))).slice(-6);
+      if (g.length < 2 || new Date(g[g.length - 1].game?.date) < cutoff) continue; // long absence: already in the numbers
+      const avg = {};
+      for (const s of g) for (const [k, v] of Object.entries(s)) if (typeof v === "number") avg[k] = (avg[k] || 0) + v / g.length;
+      if (!L.key(avg)) continue;
+      const team = x.player.team?.abbreviation || teamById[x.player.team_id] || g[g.length - 1].team?.abbreviation;
+      if (team) (keyOut[team] ||= []).push(`${x.player.first_name} ${x.player.last_name}`);
+    }
+  } catch (e) { warnings.push(`${lg} key-teammate check: ${e.message}`); }
+  return { match, games, injuries, teams, keyOut };
 }
 
 // ---------- pricing ----------
@@ -198,7 +226,11 @@ function price(p, L, info) {
     sd = Math.max(sdv * 1.25, Math.sqrt(Math.max(mean, 0.5)) * 1.2, 0.3 * Math.max(mean, line));
     model = 1 - Phi((line - mean) / sd);
   }
-  const prob = model == null ? fair : fair + Math.max(-MODEL_CAP, Math.min(MODEL_CAP, MODEL_WEIGHT * (model - fair)));
+  const team0 = bp?.team?.abbreviation || "";
+  const outMates = (info.keyOut?.[team0] || []).filter(n => norm(n) !== norm(p.player));
+  let shift = model == null ? 0 : Math.max(-MODEL_CAP, Math.min(MODEL_CAP, MODEL_WEIGHT * (model - fair)));
+  if (outMates.length && shift < 0) shift = 0; // recent games were played with that teammate; don't lean under
+  const prob = fair + shift;
 
   let bo = null, bu = null;
   const legal = main.filter(b => !OFFSHORE.has(b.book));
@@ -222,6 +254,7 @@ function price(p, L, info) {
     over: { book: bo.book, odds: bo.odds, ev: r3(bo.ev) }, under: { book: bu.book, odds: bu.odds, ev: r3(bu.ev) },
     books: p.books.map(b => ({ book: b.title, point: b.point, over: b.over, under: b.under })),
     matched: !!bp,
+    teammatesOut: outMates.length ? outMates : undefined,
   };
 }
 
@@ -237,11 +270,11 @@ for (const lg of Object.keys(LEAGUES)) {
     const { games, props } = await pullOdds(L, lg);
     console.log(`${lg}: ${games.length} games, ${props.length} props, credits left ${credits}`);
     const info = props.length ? await pullPlayers(L, lg, [...new Set(props.map(p => p.player))])
-      : { match: {}, games: {}, injuries: {}, teams: {} };
+      : { match: {}, games: {}, injuries: {}, teams: {}, keyOut: {} };
     const priced = props.map(p => price(p, L, info)).filter(Boolean);
     const unmatched = priced.filter(p => !p.matched).length;
     if (unmatched) warnings.push(`${lg}: ${unmatched} props had no stats match; they use market prices only.`);
-    board.leagues[lg] = { updatedAt: board.updatedAt, games: games.map(g => ({ ...g, label: `${info.teams[g.away] || g.away} @ ${info.teams[g.home] || g.home}` })), props: priced };
+    board.leagues[lg] = { updatedAt: board.updatedAt, keyOut: info.keyOut, games: games.map(g => ({ ...g, label: `${info.teams[g.away] || g.away} @ ${info.teams[g.home] || g.home}` })), props: priced };
   } catch (e) {
     console.error(e);
     warnings.push(`${lg} update failed: ${e.message}. Showing the last good data.`);

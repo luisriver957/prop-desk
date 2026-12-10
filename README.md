@@ -41,8 +41,9 @@ Note: GitHub Pages on a free account needs the repository to be **public**. Your
 
 1. **Market:** for each prop the main line is the one most books use. Each book's margin is removed and the fair chances are averaged.
 2. **Recent games:** last 8 games this season, recent games weighted more, spread from the player's own swings with a floor. Questionable/day-to-day: −6%. Out/doubtful: removed. "Available" or "probable" tags don't change anything.
-3. **Final chance:** the market view, nudged by 15% of the gap to recent games and never more than 3 points (market only if the player can't be matched to stats).
-4. **Edge:** final chance × payout at each book − stake. Best licensed US book per side (offshore books are listed but never picked; change `EXCLUDE_BOOKS` to adjust). Strong ≥ 4%, Lean ≥ 1.5%.
+3. **Key teammate out:** if a key player (15+ pts NBA; starting QB or 45+ rush/rec yards NFL) is out but was playing in the last 10–16 days, his teammates' props get a "usage bump" tag and recent games can't push them toward the under.
+4. **Final chance:** the market view, nudged by 15% of the gap to recent games and never more than 3 points (market only if the player can't be matched to stats).
+5. **Edge:** final chance × payout at each book − stake. Best licensed US book per side (offshore books are listed but never picked; change `EXCLUDE_BOOKS` to adjust). Strong ≥ 4%, Lean ≥ 1.5%.
 
 ## Settings
 
