@@ -40,9 +40,9 @@ Note: GitHub Pages on a free account needs the repository to be **public**. Your
 ## How the numbers work
 
 1. **Market:** for each prop the main line is the one most books use. Each book's margin is removed and the fair chances are averaged.
-2. **Recent games:** last 8 games this season, recent games weighted more, spread from the player's own swings with a floor. Questionable/day-to-day: −6%. Out/doubtful: removed.
-3. **Final chance:** 75% market + 25% recent games (market only if the player can't be matched to stats).
-4. **Edge:** final chance × payout at each book − stake. Best book per side. Strong ≥ 4%, Lean ≥ 1.5%.
+2. **Recent games:** last 8 games this season, recent games weighted more, spread from the player's own swings with a floor. Questionable/day-to-day: −6%. Out/doubtful: removed. "Available" or "probable" tags don't change anything.
+3. **Final chance:** the market view, nudged by 15% of the gap to recent games and never more than 3 points (market only if the player can't be matched to stats).
+4. **Edge:** final chance × payout at each book − stake. Best licensed US book per side (offshore books are listed but never picked; change `EXCLUDE_BOOKS` to adjust). Strong ≥ 4%, Lean ≥ 1.5%.
 
 ## Settings
 

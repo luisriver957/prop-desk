@@ -13,6 +13,9 @@ const RESERVE = +(process.env.CREDIT_RESERVE || 1500); // stop pulling odds belo
 const LEAGUES_ON = (process.env.LEAGUES || "NFL,NBA").split(",").map(s => s.trim());
 const BDL_DELAY = +(process.env.BDL_DELAY_MS ?? 1100); // ALL-STAR plan allows 60 requests a minute
 const OUT = path.resolve("docs/data/board.json");
+// Offshore books: shown in the odds table, never picked as the best price.
+const OFFSHORE = new Set((process.env.EXCLUDE_BOOKS || "bovada,betonlineag,mybookieag,lowvig,betus").split(","));
+const MODEL_WEIGHT = 0.15, MODEL_CAP = 0.03; // recent games move the market view by at most 3 points
 
 if (!ODDS_KEY || !BDL_KEY) { console.error("Missing ODDS_API_KEY or BDL_API_KEY"); process.exit(1); }
 
@@ -179,7 +182,8 @@ function price(p, L, info) {
 
   const bp = info.match[p.player];
   const inj = bp ? info.injuries[bp.id] : null;
-  if (inj && /^(out|ir|injured reserve|suspended|doubtful)/i.test(inj.status)) return null;
+  if (inj && /^(out|ir|injured reserve|suspended|doubtful|pup|nfi)/i.test(inj.status)) return null;
+  const tagged = inj && /(questionable|day.to.day|game.time|probable)/i.test(inj.status) ? inj : null;
 
   const statFn = L.markets[p.marketKey][1];
   const recent = bp ? (info.games[bp.id] || []).slice(-8) : [];
@@ -188,16 +192,18 @@ function price(p, L, info) {
   if (vals.length >= 3) {
     const w = vals.map((_, i) => 1 + i * 0.15), ws = w.reduce((a, b) => a + b);
     mean = vals.reduce((a, v, i) => a + v * w[i], 0) / ws;
-    if (inj) mean *= 0.94;
+    if (tagged && !/probable/i.test(tagged.status)) mean *= 0.94;
     const m = vals.reduce((a, b) => a + b) / vals.length;
     const sdv = Math.sqrt(vals.reduce((a, v) => a + (v - m) ** 2, 0) / (vals.length - 1));
-    sd = Math.max(sdv, line < 15 ? Math.sqrt(Math.max(mean, 0.5)) * 1.1 : 0.25 * Math.max(mean, line));
+    sd = Math.max(sdv * 1.25, Math.sqrt(Math.max(mean, 0.5)) * 1.2, 0.3 * Math.max(mean, line));
     model = 1 - Phi((line - mean) / sd);
   }
-  const prob = model == null ? fair : 0.75 * fair + 0.25 * model;
+  const prob = model == null ? fair : fair + Math.max(-MODEL_CAP, Math.min(MODEL_CAP, MODEL_WEIGHT * (model - fair)));
 
   let bo = null, bu = null;
-  for (const b of main) {
+  const legal = main.filter(b => !OFFSHORE.has(b.book));
+  if (!legal.length) return null;
+  for (const b of legal) {
     const eo = prob * dec(b.over) - 1, eu = (1 - prob) * dec(b.under) - 1;
     if (!bo || eo > bo.ev) bo = { book: b.title, odds: b.over, ev: eo };
     if (!bu || eu > bu.ev) bu = { book: b.title, odds: b.under, ev: eu };
@@ -211,7 +217,7 @@ function price(p, L, info) {
     market: p.market, marketKey: p.marketKey, line,
     last: vals.slice(-8), lastDates: recent.slice(-8).map(s => String(s.game?.date || "").slice(0, 10)),
     mean: mean == null ? null : r3(mean), fair: r3(fair), model: model == null ? null : r3(model), prob: r3(prob),
-    injury: inj ? { status: inj.status, note: String(inj.note).slice(0, 160) } : null,
+    injury: tagged ? { status: tagged.status, note: String(tagged.note).slice(0, 160) } : null,
     side, bestBook: best.book, bestOdds: best.odds, ev: r3(best.ev),
     over: { book: bo.book, odds: bo.odds, ev: r3(bo.ev) }, under: { book: bu.book, odds: bu.odds, ev: r3(bu.ev) },
     books: p.books.map(b => ({ book: b.title, point: b.point, over: b.over, under: b.under })),
