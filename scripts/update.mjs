@@ -1,0 +1,248 @@
+// Prop Desk data updater.
+// Pulls player-prop odds (The Odds API) and player stats + injuries (BALLDONTLIE),
+// works out a fair price and an edge for every prop, and writes docs/data/board.json.
+// Run: ODDS_API_KEY=... BDL_API_KEY=... node scripts/update.mjs
+import fs from "node:fs";
+import path from "node:path";
+
+const ODDS_KEY = process.env.ODDS_API_KEY;
+const BDL_KEY = process.env.BDL_API_KEY;
+const ODDS_BASE = process.env.ODDS_BASE || "https://api.the-odds-api.com";
+const BDL_BASE = process.env.BDL_BASE || "https://api.balldontlie.io";
+const RESERVE = +(process.env.CREDIT_RESERVE || 1500); // stop pulling odds below this many credits
+const LEAGUES_ON = (process.env.LEAGUES || "NFL,NBA").split(",").map(s => s.trim());
+const BDL_DELAY = +(process.env.BDL_DELAY_MS ?? 1100); // ALL-STAR plan allows 60 requests a minute
+const OUT = path.resolve("docs/data/board.json");
+
+if (!ODDS_KEY || !BDL_KEY) { console.error("Missing ODDS_API_KEY or BDL_API_KEY"); process.exit(1); }
+
+const LEAGUES = {
+  NFL: {
+    sport: "americanfootball_nfl", windowH: 96, bdl: "/nfl/v1", statsPath: "/nfl/v1/stats",
+    activePath: "/nfl/v1/players/active", injPath: "/nfl/v1/player_injuries",
+    season: d => (d.getUTCMonth() >= 7 ? d.getUTCFullYear() : d.getUTCFullYear() - 1),
+    markets: {
+      player_pass_yds: ["Passing yards", s => s.passing_yards],
+      player_pass_tds: ["Passing TDs", s => s.passing_touchdowns],
+      player_rush_yds: ["Rushing yards", s => s.rushing_yards],
+      player_rush_attempts: ["Rush attempts", s => s.rushing_attempts],
+      player_receptions: ["Receptions", s => s.receptions],
+      player_reception_yds: ["Receiving yards", s => s.receiving_yards],
+      player_rush_reception_yds: ["Rush + rec yards", s => (s.rushing_yards ?? 0) + (s.receiving_yards ?? 0)],
+    },
+    played: s => true,
+  },
+  NBA: {
+    sport: "basketball_nba", windowH: 30, statsPath: "/v1/stats",
+    activePath: "/v1/players/active", injPath: "/v1/player_injuries",
+    season: d => (d.getUTCMonth() >= 8 ? d.getUTCFullYear() : d.getUTCFullYear() - 1),
+    markets: {
+      player_points: ["Points", s => s.pts],
+      player_rebounds: ["Rebounds", s => s.reb],
+      player_assists: ["Assists", s => s.ast],
+      player_threes: ["3-pointers made", s => s.fg3m],
+      player_points_rebounds_assists: ["Pts + reb + ast", s => (s.pts ?? 0) + (s.reb ?? 0) + (s.ast ?? 0)],
+    },
+    played: s => parseInt(String(s.min || "0"), 10) > 0,
+  },
+};
+
+// ---------- helpers ----------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dec = o => (o > 0 ? 1 + o / 100 : 1 + 100 / -o);
+const imp = o => 1 / dec(o);
+const Phi = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
+const iso = d => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+  .replace(/[.'’-]/g, "").replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").replace(/\s+/g, " ").trim();
+const slug = s => norm(s).replace(/ /g, "-");
+const r3 = x => Math.round(x * 1000) / 1000;
+let credits = null;
+const warnings = [];
+
+async function oddsGet(p, params) {
+  const u = new URL(ODDS_BASE + p);
+  for (const [k, v] of Object.entries({ ...params, apiKey: ODDS_KEY })) u.searchParams.set(k, v);
+  const res = await fetch(u);
+  const rem = res.headers.get("x-requests-remaining");
+  if (rem != null) credits = +rem;
+  if (!res.ok) throw new Error(`Odds API ${res.status} on ${p}: ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+async function bdlGet(p, params = {}) {
+  const u = new URL(BDL_BASE + p);
+  for (const [k, v] of Object.entries(params)) {
+    if (Array.isArray(v)) v.forEach(x => u.searchParams.append(k, x)); else if (v != null) u.searchParams.set(k, v);
+  }
+  for (let tries = 0; tries < 4; tries++) {
+    await sleep(BDL_DELAY);
+    const res = await fetch(u, { headers: { Authorization: BDL_KEY } });
+    if (res.status === 429) { await sleep(30000); continue; }
+    if (!res.ok) throw new Error(`BALLDONTLIE ${res.status} on ${p}: ${(await res.text()).slice(0, 200)}`);
+    return res.json();
+  }
+  throw new Error(`BALLDONTLIE rate limit on ${p}`);
+}
+
+async function bdlAll(p, params = {}, maxPages = 60) {
+  const out = []; let cursor;
+  for (let i = 0; i < maxPages; i++) {
+    const j = await bdlGet(p, { ...params, per_page: 100, cursor });
+    out.push(...(j.data || []));
+    cursor = j.meta?.next_cursor;
+    if (cursor == null) break;
+  }
+  return out;
+}
+
+// ---------- odds ----------
+async function pullOdds(L, lg) {
+  const now = new Date();
+  const events = await oddsGet(`/v4/sports/${L.sport}/events`, {
+    commenceTimeFrom: iso(now), commenceTimeTo: iso(new Date(+now + L.windowH * 3600e3)),
+  });
+  const props = new Map(), games = [];
+  for (const ev of events) {
+    if (credits != null && credits < RESERVE) { warnings.push(`${lg}: stopped pulling odds to keep ${RESERVE} credits in reserve.`); break; }
+    let data;
+    try {
+      data = await oddsGet(`/v4/sports/${L.sport}/events/${ev.id}/odds`, {
+        regions: "us", markets: Object.keys(L.markets).join(","), oddsFormat: "american",
+      });
+    } catch (e) { warnings.push(`${lg}: ${e.message}`); continue; }
+    games.push({ id: ev.id, home: ev.home_team, away: ev.away_team, start: ev.commence_time });
+    for (const bk of data.bookmakers || []) {
+      for (const m of bk.markets || []) {
+        if (!L.markets[m.key]) continue;
+        const byPlayer = {};
+        for (const o of m.outcomes || []) {
+          if (!o.description || o.point == null) continue;
+          const k = o.description + "|" + o.point;
+          (byPlayer[k] ||= { player: o.description, point: o.point })[o.name === "Over" ? "over" : "under"] = o.price;
+        }
+        for (const b of Object.values(byPlayer)) {
+          if (b.over == null || b.under == null) continue;
+          const id = `${lg}-${ev.id}-${m.key}-${slug(b.player)}`;
+          if (!props.has(id)) props.set(id, { id, league: lg, eventId: ev.id, marketKey: m.key, market: L.markets[m.key][0], player: b.player, home: ev.home_team, away: ev.away_team, start: ev.commence_time, books: [] });
+          const p = props.get(id);
+          if (!p.books.some(x => x.book === bk.key && x.point === b.point))
+            p.books.push({ book: bk.key, title: bk.title, point: b.point, over: b.over, under: b.under, updated: m.last_update });
+        }
+      }
+    }
+  }
+  return { games, props: [...props.values()] };
+}
+
+// ---------- stats + injuries ----------
+async function pullPlayers(L, lg, names) {
+  const active = await bdlAll(L.activePath);
+  const byName = new Map(), byLast = new Map(), teams = {};
+  for (const p of active) {
+    const full = norm(p.first_name + " " + p.last_name);
+    byName.set(full, p);
+    const key = norm(p.last_name) + "|" + norm(p.first_name)[0];
+    byLast.set(key, byLast.has(key) ? null : p); // null = ambiguous
+    if (p.team?.full_name) teams[p.team.full_name] = p.team.abbreviation;
+  }
+  const match = {};
+  for (const n of names) {
+    const nn = norm(n), parts = nn.split(" ");
+    match[n] = byName.get(nn) || byLast.get(parts.slice(1).join(" ") + "|" + (parts[0] || "")[0]) || null;
+  }
+  const ids = [...new Set(Object.values(match).filter(Boolean).map(p => p.id))];
+  const games = {};
+  const season = L.season(new Date());
+  for (let i = 0; i < ids.length; i += 25) {
+    const rows = await bdlAll(L.statsPath, { "player_ids[]": ids.slice(i, i + 25), "seasons[]": [season] }, 15);
+    for (const s of rows) {
+      const pid = s.player?.id; if (!pid || !L.played(s)) continue;
+      (games[pid] ||= []).push(s);
+    }
+  }
+  for (const pid in games) games[pid].sort((a, b) => String(a.game?.date).localeCompare(String(b.game?.date)));
+  let inj = [];
+  try { inj = await bdlAll(L.injPath, {}, 20); } catch (e) { warnings.push(`${lg} injuries: ${e.message}`); }
+  const injuries = {};
+  for (const x of inj) if (x.player?.id) injuries[x.player.id] = { status: x.status, note: x.comment || x.description || "", ret: x.return_date || null };
+  return { match, games, injuries, teams };
+}
+
+// ---------- pricing ----------
+function price(p, L, info) {
+  const counts = {};
+  p.books.forEach(b => (counts[b.point] = (counts[b.point] || 0) + 1));
+  const line = +Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+  const main = p.books.filter(b => b.point === line);
+  const fair = main.reduce((a, b) => a + imp(b.over) / (imp(b.over) + imp(b.under)), 0) / main.length;
+
+  const bp = info.match[p.player];
+  const inj = bp ? info.injuries[bp.id] : null;
+  if (inj && /^(out|ir|injured reserve|suspended|doubtful)/i.test(inj.status)) return null;
+
+  const statFn = L.markets[p.marketKey][1];
+  const recent = bp ? (info.games[bp.id] || []).slice(-8) : [];
+  const vals = recent.map(s => statFn(s)).filter(v => typeof v === "number");
+  let model = null, mean = null, sd = null;
+  if (vals.length >= 3) {
+    const w = vals.map((_, i) => 1 + i * 0.15), ws = w.reduce((a, b) => a + b);
+    mean = vals.reduce((a, v, i) => a + v * w[i], 0) / ws;
+    if (inj) mean *= 0.94;
+    const m = vals.reduce((a, b) => a + b) / vals.length;
+    const sdv = Math.sqrt(vals.reduce((a, v) => a + (v - m) ** 2, 0) / (vals.length - 1));
+    sd = Math.max(sdv, line < 15 ? Math.sqrt(Math.max(mean, 0.5)) * 1.1 : 0.25 * Math.max(mean, line));
+    model = 1 - Phi((line - mean) / sd);
+  }
+  const prob = model == null ? fair : 0.75 * fair + 0.25 * model;
+
+  let bo = null, bu = null;
+  for (const b of main) {
+    const eo = prob * dec(b.over) - 1, eu = (1 - prob) * dec(b.under) - 1;
+    if (!bo || eo > bo.ev) bo = { book: b.title, odds: b.over, ev: eo };
+    if (!bu || eu > bu.ev) bu = { book: b.title, odds: b.under, ev: eu };
+  }
+  const side = bo.ev >= bu.ev ? "Over" : "Under", best = side === "Over" ? bo : bu;
+  const team = bp?.team?.abbreviation || "";
+  const homeAb = info.teams[p.home] || p.home, awayAb = info.teams[p.away] || p.away;
+  return {
+    id: p.id, league: p.league, player: p.player, pos: bp?.position_abbreviation || bp?.position || "",
+    team, opp: team ? (team === homeAb ? awayAb : homeAb) : "", game: `${awayAb} @ ${homeAb}`, start: p.start,
+    market: p.market, marketKey: p.marketKey, line,
+    last: vals.slice(-8), lastDates: recent.slice(-8).map(s => String(s.game?.date || "").slice(0, 10)),
+    mean: mean == null ? null : r3(mean), fair: r3(fair), model: model == null ? null : r3(model), prob: r3(prob),
+    injury: inj ? { status: inj.status, note: String(inj.note).slice(0, 160) } : null,
+    side, bestBook: best.book, bestOdds: best.odds, ev: r3(best.ev),
+    over: { book: bo.book, odds: bo.odds, ev: r3(bo.ev) }, under: { book: bu.book, odds: bu.odds, ev: r3(bu.ev) },
+    books: p.books.map(b => ({ book: b.title, point: b.point, over: b.over, under: b.under })),
+    matched: !!bp,
+  };
+}
+
+// ---------- main ----------
+let prev = { leagues: {} };
+try { prev = JSON.parse(fs.readFileSync(OUT, "utf8")); } catch {}
+const board = { updatedAt: new Date().toISOString(), credits: null, leagues: {}, warnings };
+
+for (const lg of Object.keys(LEAGUES)) {
+  const L = LEAGUES[lg];
+  if (!LEAGUES_ON.includes(lg)) { if (prev.leagues?.[lg]) board.leagues[lg] = prev.leagues[lg]; continue; }
+  try {
+    const { games, props } = await pullOdds(L, lg);
+    console.log(`${lg}: ${games.length} games, ${props.length} props, credits left ${credits}`);
+    const info = props.length ? await pullPlayers(L, lg, [...new Set(props.map(p => p.player))])
+      : { match: {}, games: {}, injuries: {}, teams: {} };
+    const priced = props.map(p => price(p, L, info)).filter(Boolean);
+    const unmatched = priced.filter(p => !p.matched).length;
+    if (unmatched) warnings.push(`${lg}: ${unmatched} props had no stats match; they use market prices only.`);
+    board.leagues[lg] = { updatedAt: board.updatedAt, games: games.map(g => ({ ...g, label: `${info.teams[g.away] || g.away} @ ${info.teams[g.home] || g.home}` })), props: priced };
+  } catch (e) {
+    console.error(e);
+    warnings.push(`${lg} update failed: ${e.message}. Showing the last good data.`);
+    if (prev.leagues?.[lg]) board.leagues[lg] = { ...prev.leagues[lg], stale: true };
+  }
+}
+board.credits = credits;
+fs.mkdirSync(path.dirname(OUT), { recursive: true });
+fs.writeFileSync(OUT, JSON.stringify(board));
+console.log("Wrote", OUT, "warnings:", warnings.length);

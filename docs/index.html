@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prop Desk</title>
+<meta name="claude:search" content="Prop Desk is a player-prop research app for NFL and NBA games. It ranks overs and unders from live sportsbook prices, recent games and injuries, compares lines across books, keeps a watchlist of saved prices, and has an Intel chat that answers research questions. It looks like a turf-green sports desk with scoreboard lettering, similar to prop research tools like betbig.ai.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a sharp, calm sports research desk; numbers first, no hype.
+   IDEA: the press-box stat sheet: turf field up top, chalk cards with lines and prices.
+   PICTURE: the ranked overs / unders board itself, with a form sparkline per prop.
+   COLOUR and TYPE: turf green field, chalk white, orange ball accent; Barlow Condensed + Barlow.
+   LAYOUT: sticky nav, turf hero band with the slate, two pick columns, then card, injuries, desk. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f2ea,#0a130f);--ink:light-dark(#0f1d17,#e6eee9);--mute:light-dark(#56655d,#93a59b);--card:light-dark(#fff,#111f19);--line:light-dark(#dcd8cb,#22352c);--turf:light-dark(#0f4a35,#0c3727);--chalk:#f6f8f4;--acc:#ff5a1f;--ov:light-dark(#0d7a50,#3fcf8e);--un:light-dark(#2a56c6,#7ea2ff);--warn:light-dark(#a15c00,#ffb44d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0;text-wrap:balance;font-weight:700}
+h2{font-size:clamp(28px,3.4vw,40px)}h3{font-size:22px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.scroll,pre{overflow-x:auto}button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.mute{color:var(--mute)}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sample{font-size:13px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.nav{position:sticky;top:0;z-index:20;background:var(--turf);color:var(--chalk);border-bottom:1px solid rgba(255,255,255,.12)}
+.nav .wrap{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px max(5vw,16px)}
+.logo{font:700 26px "Barlow Condensed",sans-serif;display:flex;align-items:center;gap:8px;margin-right:auto;color:var(--chalk);text-decoration:none}
+.logo svg{width:28px;height:28px}
+.tabs{display:flex;gap:2px;flex-wrap:wrap}
+.tabs a{color:var(--chalk);text-decoration:none;padding:10px 12px;border-radius:8px;font-weight:600;opacity:.8;min-height:44px;display:flex;align-items:center}
+.tabs a[aria-current=page]{opacity:1;background:rgba(255,255,255,.14)}
+.lg{display:flex;background:rgba(0,0,0,.25);border-radius:10px;padding:3px}
+.lg button{border:0;background:none;color:var(--chalk);min-height:38px;padding:0 14px;border-radius:8px;font-weight:700;font-family:"Barlow Condensed";font-size:18px}
+.lg button[aria-pressed=true]{background:var(--chalk);color:var(--turf)}
+</style>
+<nav class="nav"><div class="wrap">
+ <a class="logo" href="#today"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="16" rx="13" ry="8.5" fill="#ff5a1f" transform="rotate(-30 16 16)"/><path d="M10 19l12-6M13 14.5l2 3M16 13l2 3M19 11.5l2 3" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>Prop Desk</a>
+ <div class="tabs" id="tabs"><a href="#today">Today</a><a href="#odds">Odds</a><a href="#research">My Research</a><a href="#intel">Intel</a><a href="#method">Method</a></div>
+ <div class="lg" role="group" aria-label="League"><button data-lg="NFL">NFL</button><button data-lg="NBA">NBA</button></div>
+</div></nav>
+
+<!-- TODAY -->
+<style>
+.hero{background:var(--turf);color:var(--chalk);position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),rgba(255,255,255,.07) calc(10% - 1px) 10%);pointer-events:none}
+.hero .wrap{position:relative;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:32px;align-items:end}
+.hero h1{font-size:clamp(40px,6vw,64px)}
+.crumb{font-weight:600;opacity:.75;margin-bottom:10px}
+.hero p{max-width:56ch;opacity:.88;margin:12px 0 0}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:rgba(255,255,255,.18);border-radius:14px;overflow:hidden}
+.stats div{background:rgba(0,0,0,.22);padding:14px}
+.stats b{display:block;font:700 clamp(28px,4vw,40px)/1 "Barlow Condensed"}.stats span{font-size:13px;opacity:.8}
+.slate{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px;position:relative}
+.slate span{background:rgba(255,255,255,.12);padding:6px 12px;border-radius:999px;font-weight:600;font-size:14px}
+@media(max-width:760px){.hero .wrap{grid-template-columns:1fr}}
+.boards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:20px}
+@media(max-width:860px){.boards{grid-template-columns:1fr}}
+.colh{display:flex;align-items:baseline;justify-content:space-between;border-bottom:3px solid currentColor;padding-bottom:6px;margin-bottom:12px}
+.colh.ov{color:var(--ov)}.colh.un{color:var(--un)}
+.pick{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:4px 12px}
+.rk{font:700 24px/1 "Barlow Condensed";color:var(--mute)}
+.who{font-weight:600}.who small{color:var(--mute);font-weight:500}
+.mk{font:700 21px/1.15 "Barlow Condensed"}
+.mk .s-o{color:var(--ov)}.mk .s-u{color:var(--un)}
+.ev{text-align:right}.ev b{font:700 24px/1 "Barlow Condensed";display:block}
+.tier{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc)}
+.pbody{grid-column:2/4;display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:12px;align-items:center}
+.meta{font-size:14px;color:var(--mute)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chip{font-size:13px;padding:2px 9px;border-radius:999px;border:1px solid var(--line)}
+.chip.w{border-color:var(--warn);color:var(--warn)}
+.spark{width:120px;height:44px}
+.pact{grid-column:2/4;display:flex;gap:8px;margin-top:6px}
+.pact button{min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:none;font-size:14px;font-weight:600}
+.pact button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.empty{padding:18px;border:1px dashed var(--line);border-radius:14px;color:var(--mute)}
+@media(max-width:420px){.pbody{grid-template-columns:1fr}.spark{width:100%}}
+</style>
+<main>
+<section data-view="today">
+ <header class="band hero"><div class="wrap">
+  <div><div class="crumb" id="crumb">NFL / The daily desk</div><h1>Today's prop research.</h1>
+  <p>Intel ranks up to 10 overs and 10 unders by expected value, using live prices from the major US books, each player's recent games and the latest injury report.</p>
+  <div class="slate" id="slate"></div></div>
+  <div class="stats" id="hstats"></div>
+ </div></header>
+ <div class="band"><div class="wrap">
+  <h2>Intel prop picks</h2>
+  <p class="sample" id="upd">Loading the board…</p><div id="warn" class="warnb" hidden></div>
+  <div class="boards"><div><div class="colh ov"><h3>Overs</h3><span class="num" id="nov"></span></div><div id="overs"></div></div>
+  <div><div class="colh un"><h3>Unders</h3><span class="num" id="nun"></span></div><div id="unders"></div></div></div>
+ </div></div>
+</section>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px}
+@media(max-width:860px){.two{grid-template-columns:1fr}}
+.card5{background:var(--turf);color:var(--chalk);border-radius:18px;padding:22px}
+.card5 ol{margin:14px 0 0;padding:0;list-style:none;counter-reset:c}
+.card5 li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.16);counter-increment:c;align-items:center}
+.card5 li::before{content:counter(c);font:700 22px "Barlow Condensed";color:var(--acc)}
+.inj{list-style:none;padding:0;margin:14px 0 0}
+.inj li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.tag{font-size:13px;font-weight:700;color:var(--warn)}
+</style>
+<section data-view="today" class="band" style="padding-top:0"><div class="wrap two">
+ <div class="card5"><h2>Your weekly card.</h2><p style="opacity:.85;margin:6px 0 0">The five strongest edges on the board right now, either side.</p><ol id="card5"></ol></div>
+ <div><h2>Injury desk</h2><p class="mute" style="margin:6px 0 0">Players on today's board with an injury tag. Out and doubtful players are removed from the board.</p><ul class="inj" id="inj"></ul></div>
+</div></section>
+
+<!-- ODDS -->
+<style>
+.tools{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.tools input,.tools select{min-height:44px;font-size:16px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+.tools input{flex:1 1 220px}
+table{border-collapse:collapse;width:100%;background:var(--card);border-radius:14px;overflow:hidden}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600;white-space:nowrap}
+td.r,th.r{text-align:right}
+.px{font-size:14px;line-height:1.35}.px .b{background:color-mix(in srgb,var(--ov) 18%,transparent);color:var(--ov);font-weight:700;border-radius:6px;padding:0 4px}
+.px .bu{background:color-mix(in srgb,var(--un) 18%,transparent);color:var(--un);font-weight:700;border-radius:6px;padding:0 4px}
+.alt{color:var(--warn);font-size:12px}
+</style>
+<section data-view="odds" class="band" hidden><div class="wrap">
+ <h2>Odds board</h2><p class="mute" style="margin:6px 0 0">Every prop at every book. Shaded prices are the best available on each side of the main line. <span id="stamp"></span></p>
+ <div class="tools"><input id="q" type="search" placeholder="Search player or team" aria-label="Search player or team"><select id="mkt" aria-label="Market"></select><button class="btn" id="move">Refresh</button></div>
+ <div class="scroll"><table id="otab"></table></div>
+ <p class="sample">Odds: The Odds API. Always confirm the price in the sportsbook's app.</p>
+</div></section>
+
+<!-- RESEARCH -->
+<style>
+.ctr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.ctr div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.ctr b{font:700 40px/1 "Barlow Condensed";display:block}
+.w{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px}
+.cmp{display:flex;gap:18px;flex-wrap:wrap;font-size:14px}
+.cmp b{font:700 20px "Barlow Condensed";display:block}
+.up{color:var(--ov)}.dn{color:#d2412b}
+.w label{font-size:14px;display:flex;gap:8px;align-items:center}
+.w input{width:90px;min-height:40px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+.badge{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--acc);color:#fff}
+</style>
+<section data-view="research" class="band" hidden><div class="wrap">
+ <h2>Pick up where you left off.</h2><p class="mute" style="margin:6px 0 0">Your saved props, compared with the best price on the board now. Saved in this browser only.</p>
+ <div class="ctr" id="ctr"></div>
+ <div id="wl"></div>
+ <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><a class="btn pri" href="#intel" style="display:inline-flex;align-items:center;text-decoration:none">Continue your research</a><button class="btn" id="move2">Refresh</button></div>
+</div></section>
+
+<!-- INTEL -->
+<style>
+.chat{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;margin-top:18px}
+@media(max-width:860px){.chat{grid-template-columns:1fr}}
+.log{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;min-height:360px;max-height:62vh;overflow-y:auto}
+.msg{margin:0 0 14px;max-width:68ch}.msg.u{margin-left:auto;background:var(--turf);color:var(--chalk);padding:10px 14px;border-radius:14px 14px 4px 14px;width:fit-content}
+.msg.a{white-space:pre-wrap}
+.ask{display:flex;gap:8px;margin-top:10px}
+.ask input{flex:1;min-height:48px;font-size:16px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+.prompts{display:flex;flex-direction:column;gap:8px}
+.prompts button{text-align:left;min-height:48px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:500}
+.note{font-size:14px;color:var(--mute);margin-top:8px}
+.keyb{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}.keyb summary{cursor:pointer;font-weight:600;min-height:32px}.keyb p{font-size:14px;color:var(--mute)}
+.warnb{margin-top:8px;padding:10px 14px;border-radius:10px;border:1px solid var(--warn);color:var(--warn);font-size:14px}
+</style>
+<section data-view="intel" class="band" hidden><div class="wrap">
+ <h2>A better question. A clearer picture.</h2><p class="mute" style="margin:6px 0 0">Ask Intel about anything on today's board. It reads the same props, prices and injury notes you see.</p>
+ <div class="chat"><div><div class="log" id="log" aria-live="polite"></div>
+  <form class="ask" id="askf"><input id="askq" placeholder="e.g. Make the case for and against the top NBA over" aria-label="Question for Intel"><button class="btn pri">Ask</button></form>
+  <div class="note" id="inote"></div><details class="keyb" id="keyb"><summary>Intel settings</summary><p>Intel runs on your own Claude API key (from console.anthropic.com). It is saved only in this browser and sent only to Anthropic.</p><form id="keyf" class="ask"><input id="keyi" type="password" autocomplete="off" placeholder="sk-ant-…" aria-label="Claude API key"><button class="btn">Save</button><button class="btn" type="button" id="keyc">Clear</button></form></details></div>
+  <div class="prompts" id="prompts"><b>Try asking</b></div></div>
+</div></section>
+
+<!-- METHOD -->
+<section data-view="method" class="band" hidden><div class="wrap" style="max-width:760px">
+ <h2>How the desk works</h2>
+ <h3 style="margin-top:22px">1. Prices</h3><p>A few times a day the desk pulls every player prop from the major US sportsbooks. For each prop it finds the main line (the number most books are using) and removes each book's built-in margin to get a fair chance of the over. The books' average fair chance is the market's view.</p>
+ <h3>2. Recent games</h3><p>Each player's last eight games this season are averaged, with more weight on recent games. The spread comes from his own game-to-game swings, with a floor so a few steady games don't create false certainty. A questionable or day-to-day tag takes 6% off. Out and doubtful players are removed.</p>
+ <h3>3. Blend</h3><p>Books are usually close to right, so the final chance is 75% market and 25% recent games. If a player can't be matched to stats, the market view is used alone.</p>
+ <h3>4. Edge</h3><p>Expected value is the final chance times the payout at each book, minus the stake. The desk picks the best book for each side. Props with positive value are ranked: Strong at 4% or more, Lean at 1.5% or more, Thin below that. Most real edges are small, and most come from shopping for the best price.</p>
+ <p class="mute">Data: odds from The Odds API; stats and injuries from BALLDONTLIE. This is research software. It doesn't accept or place wagers. Always confirm the price in the sportsbook's app before acting.</p>
+</div></section>
+</main>
+
+<style>
+footer{background:var(--turf);color:var(--chalk)}footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+footer a{color:var(--chalk)}footer p{margin:4px 0;opacity:.85;font-size:14px}
+</style>
+<footer class="band"><div class="wrap">
+ <div><div class="logo" style="font-size:22px">Prop Desk</div><p>Player-prop research. A clearer view of the game.</p></div>
+ <div><p><a href="#method">Methodology</a></p><p>Odds: The Odds API · Stats and injuries: BALLDONTLIE</p><p>Independent research software. Does not accept or place wagers. Verify prices and sources.</p><p>Gambling problem? Call 1-800-GAMBLER (1-800-426-2537).</p></div>
+</div></footer>
+
+<script>
+{
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const dec=o=>o>0?1+o/100:1+100/-o, imp=o=>1/dec(o);
+const fo=o=>o==null?"—":(o>0?"+":"−")+Math.abs(o);
+const pct=x=>(x>0?"+":"")+(x*100).toFixed(1)+"%";
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const tier=ev=>ev>=.04?"Strong":ev>=.015?"Lean":"Thin";
+const when=s=>{const d=new Date(s);return d.toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})};
+const ago=s=>{const m=Math.round((Date.now()-new Date(s))/60000);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"};
+
+let league=LS.get("pd.league","NFL"), watch=LS.get("pd.watch.live.v1",[]), B={leagues:{}};
+const lgP=()=>(B.leagues[league]?.props)||[];
+const byId=id=>{for(const l in B.leagues)for(const p of B.leagues[l].props||[])if(p.id===id)return p;return null};
+
+async function load(){
+ try{const r=await fetch("data/board.json?t="+Date.now());if(!r.ok)throw 0;B=await r.json()}
+ catch(e){document.getElementById("upd").textContent="Couldn't load the board. Try Refresh in a minute.";return}
+ fillMkts();renderAll();
+}
+
+function spark(p){
+ const v=p.last||[];if(v.length<2)return`<div class="spark mute" style="font-size:12px;display:grid;place-items:center">no recent games</div>`;
+ const W=120,H=44,all=[...v,p.line],mn=Math.min(...all)*.85,mx=Math.max(...all)*1.08||1,y=x=>H-4-(x-mn)/((mx-mn)||1)*(H-8),x=i=>6+i*(W-12)/(v.length-1);
+ return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Last ${v.length} games ${esc(v.join(", "))} against line ${p.line}"><line x1="0" x2="${W}" y1="${y(p.line).toFixed(1)}" y2="${y(p.line).toFixed(1)}" stroke="currentColor" stroke-dasharray="3 3" opacity=".4"/><polyline points="${v.map((a,i)=>x(i)+","+y(a).toFixed(1)).join(" ")}" fill="none" stroke="var(--acc)" stroke-width="2"/>${v.map((a,i)=>`<circle cx="${x(i)}" cy="${y(a).toFixed(1)}" r="2.6" fill="${a>p.line?'var(--ov)':'var(--un)'}"/>`).join("")}</svg>`;
+}
+function chips(p){
+ const c=[`<span class="chip">Market ${(p.fair*100).toFixed(0)}% over</span>`];
+ if(p.model!=null)c.push(`<span class="chip">Recent games ${(p.model*100).toFixed(0)}% over</span>`,`<span class="chip">Form ${p.last.filter(v=>v>p.line).length}/${p.last.length} over</span>`);
+ else c.push(`<span class="chip">No stats match: market only</span>`);
+ c.push(`<span class="chip">${p.books.length} prices</span>`);
+ if(p.injury)c.push(`<span class="chip w">${esc(p.injury.status)}${p.injury.note?" · "+esc(p.injury.note.slice(0,60)):""}</span>`);
+ return c.join("");
+}
+const isW=p=>watch.some(w=>w.id===p.id&&w.side===p.side);
+function pickHTML(p,i){
+ const s=p.side==="Over"?"s-o":"s-u";
+ return `<article class="pick"><div class="rk">${i+1}</div><div><div class="who">${esc(p.player)} <small>${esc([p.pos,p.team&&p.opp?p.team+" vs "+p.opp:p.game].filter(Boolean).join(" · "))} · ${esc(when(p.start))}</small></div>
+ <div class="mk"><span class="${s}">${p.side} ${p.line}</span> ${esc(p.market)}</div></div>
+ <div class="ev"><b class="num">${pct(p.ev)}</b><span class="tier">${tier(p.ev)}</span></div>
+ <div class="pbody"><div><div class="meta num">${p.mean!=null?"Recent avg "+p.mean.toFixed(1)+" · ":""}our ${((p.side==="Over"?p.prob:1-p.prob)*100).toFixed(0)}% vs book ${(imp(p.bestOdds)*100).toFixed(0)}% · ${fo(p.bestOdds)} at ${esc(p.bestBook)}</div><div class="chips">${chips(p)}</div></div>${spark(p)}</div>
+ <div class="pact"><button data-w="${esc(p.id)}" class="${isW(p)?'on':''}">${isW(p)?'Watching':'Watch'}</button><button data-ask="${esc(p.id)}">Research with Intel</button></div></article>`;
+}
+function renderToday(){
+ const Lg=B.leagues[league],L=lgP(),ov=L.filter(p=>p.side==="Over"&&p.ev>0).sort((a,b)=>b.ev-a.ev).slice(0,10),un=L.filter(p=>p.side==="Under"&&p.ev>0).sort((a,b)=>b.ev-a.ev).slice(0,10);
+ document.getElementById("crumb").textContent=league+" / The daily desk";
+ document.getElementById("slate").innerHTML=(Lg?.games||[]).map(g=>`<span>${esc(g.label)} · ${esc(when(g.start))}</span>`).join("")||"<span>No games with props posted yet</span>";
+ const top=[...ov,...un].sort((a,b)=>b.ev-a.ev)[0];
+ document.getElementById("hstats").innerHTML=`<div><b>${L.length}</b><span>props tracked</span></div><div><b>${ov.length+un.length}</b><span>with an edge</span></div><div><b class="num">${top?pct(top.ev):"—"}</b><span>best edge</span></div>`;
+ document.getElementById("upd").textContent=Lg?`Updated ${ago(Lg.updatedAt)}${Lg.stale?" (last good pull; the latest update failed)":""}. Prices move; confirm in the sportsbook's app.`:"No data for this league yet. The first update runs on schedule, or start it from GitHub.";
+ const w=document.getElementById("warn");w.hidden=!(B.warnings||[]).length;w.textContent=(B.warnings||[]).join(" ");
+ document.getElementById("nov").textContent=ov.length+" ranked";document.getElementById("nun").textContent=un.length+" ranked";
+ const none=`<div class="empty">Nothing clears the price ${L.length?"right now":"yet: props usually post a day or two before games"}.</div>`;
+ document.getElementById("overs").innerHTML=ov.map(pickHTML).join("")||none;
+ document.getElementById("unders").innerHTML=un.map(pickHTML).join("")||none;
+ document.getElementById("card5").innerHTML=[...ov,...un].sort((a,b)=>b.ev-a.ev).slice(0,5).map(p=>`<li><div><b>${esc(p.player)}</b> ${p.side} ${p.line} ${esc(p.market)}<div style="font-size:13px;opacity:.75">${fo(p.bestOdds)} at ${esc(p.bestBook)}</div></div><b class="num">${pct(p.ev)}</b></li>`).join("")||'<li style="grid-template-columns:1fr">No edges on the board yet.</li>';
+ const seen=new Set(),inj=L.filter(p=>p.injury&&!seen.has(p.player)&&seen.add(p.player));
+ document.getElementById("inj").innerHTML=inj.map(p=>`<li><div><b>${esc(p.player)}</b> <span class="mute">${esc(p.team)}</span><div class="mute" style="font-size:14px">${esc(p.injury.note)}</div></div><span class="tag">${esc(p.injury.status)}</span></li>`).join("")||'<li class="mute">No injury tags on today\'s board.</li>';
+}
+function renderOdds(){
+ const q=document.getElementById("q").value.toLowerCase(),mk=document.getElementById("mkt").value;
+ const all=lgP(),books=[...new Set(all.flatMap(p=>p.books.map(b=>b.book)))].sort();
+ const L=all.filter(p=>(!q||(p.player+" "+p.team+" "+p.opp+" "+p.game).toLowerCase().includes(q))&&(!mk||p.market===mk)).sort((a,b)=>a.start.localeCompare(b.start)||a.player.localeCompare(b.player));
+ const Lg=B.leagues[league];document.getElementById("stamp").textContent=Lg?"Updated "+ago(Lg.updatedAt)+".":"";
+ const shown=L.slice(0,300);
+ document.getElementById("otab").innerHTML=`<tr><th>Player</th><th>Market</th><th class="r">Line</th>${books.map(b=>`<th class="r">${esc(b)}</th>`).join("")}</tr>`+
+ (shown.map(p=>`<tr><td><b>${esc(p.player)}</b><div class="mute" style="font-size:13px">${esc(p.game)}</div></td><td>${esc(p.market)}</td><td class="r num">${p.line}</td>${books.map(bn=>{const b=p.books.find(x=>x.book===bn&&x.point===p.line)||p.books.find(x=>x.book===bn);if(!b)return'<td class="r mute">—</td>';const alt=b.point!==p.line;
+  return`<td class="r px num">${alt?`<div class="alt">alt ${b.point}</div>`:""}<div><span class="${!alt&&bn===p.over.book&&b.over===p.over.odds?'b':''}">O ${fo(b.over)}</span></div><div><span class="${!alt&&bn===p.under.book&&b.under===p.under.odds?'bu':''}">U ${fo(b.under)}</span></div></td>`}).join("")}</tr>`).join("")||`<tr><td colspan="${3+books.length}" class="mute">No props match.</td></tr>`)+(L.length>300?`<tr><td colspan="${3+books.length}" class="mute">Showing 300 of ${L.length}. Search to narrow it down.</td></tr>`:"");
+}
+function fillMkts(){const s=document.getElementById("mkt"),v=s.value,ms=[...new Set(lgP().map(p=>p.market))].sort();s.innerHTML='<option value="">All markets</option>'+ms.map(m=>`<option>${esc(m)}</option>`).join("");if(ms.includes(v))s.value=v}
+function cur(w){const p=byId(w.id);if(!p)return null;const s=w.side==="Over"?p.over:p.under;return{p,line:p.line,odds:s.odds,book:s.book,ev:s.ev}}
+function renderResearch(){
+ let ch=0,tg=0;const rows=watch.map((w,i)=>{const c=cur(w);
+  if(!c)return`<div class="w"><div><b>${esc(w.player)}</b> · ${w.side} ${w.line} ${esc(w.market)}<div class="mute" style="font-size:14px">Off the board (game started or the books pulled it). Saved ${w.line} @ ${fo(w.odds)} at ${esc(w.book)}.</div></div><div><button class="btn" data-rm="${i}">Remove</button></div></div>`;
+  const moved=c.line!==w.line||c.odds!==w.odds;if(moved)ch++;const hit=w.target!=null&&c.line===w.line&&dec(c.odds)>=dec(w.target);if(hit)tg++;
+  const better=c.line===w.line&&dec(c.odds)>dec(w.odds);
+  return `<div class="w"><div><b>${esc(c.p.player)}</b> · ${w.side} ${c.line} ${esc(c.p.market)} <span class="mute">(${c.p.league} · ${esc(when(c.p.start))})</span> ${hit?'<span class="badge">Target hit</span>':''}
+  <div class="cmp" style="margin-top:8px"><div><span class="mute">Saved</span><b class="num">${w.line} @ ${fo(w.odds)}</b><span class="mute">${esc(w.book)}</span></div><div><span class="mute">Best now</span><b class="num ${moved?(better?'up':'dn'):''}">${c.line} @ ${fo(c.odds)}</b><span class="mute">${esc(c.book)}</span></div><div><span class="mute">Edge now</span><b class="num">${pct(c.ev)}</b></div></div></div>
+  <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><label>Target <input inputmode="numeric" data-t="${i}" value="${w.target==null?'':(w.target>0?'+':'')+w.target}" placeholder="+100" aria-label="Target price"></label><button class="btn" data-rm="${i}">Remove</button></div></div>`}).join("");
+ document.getElementById("ctr").innerHTML=`<div><b>${watch.length}</b>Active watches</div><div><b>${ch}</b>Changes since saved</div><div><b>${tg}</b>Targets hit</div>`;
+ document.getElementById("wl").innerHTML=rows||'<div class="empty">Nothing saved yet. Tap Watch on any pick to track its price. <a href="#today">Build your watchlist</a></div>';
+}
+function renderAll(){renderToday();renderOdds();renderResearch();renderPrompts()}
+
+const views=["today","odds","research","intel","method"];
+function route(){const h=location.hash.slice(1),v=views.includes(h)?h:"today";
+ document.querySelectorAll("[data-view]").forEach(s=>s.hidden=s.dataset.view!==v);
+ document.querySelectorAll("#tabs a").forEach(a=>{if(a.getAttribute("href")==="#"+v)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
+ if(v==="research")renderResearch();window.scrollTo(0,0)}
+addEventListener("hashchange",route);
+function setLg(l){league=l;LS.set("pd.league",l);document.querySelectorAll("[data-lg]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.lg===l));fillMkts();renderAll()}
+document.querySelectorAll("[data-lg]").forEach(b=>b.onclick=()=>setLg(b.dataset.lg));
+document.getElementById("move").onclick=load;document.getElementById("move2").onclick=load;
+document.getElementById("q").oninput=renderOdds;document.getElementById("mkt").onchange=renderOdds;
+document.addEventListener("click",e=>{
+ const w=e.target.closest("[data-w]"),a=e.target.closest("[data-ask]"),rm=e.target.closest("[data-rm]");
+ if(w){const p=byId(w.dataset.w),i=watch.findIndex(x=>x.id===p.id&&x.side===p.side);
+  if(i>=0)watch.splice(i,1);else watch.push({id:p.id,side:p.side,line:p.line,odds:p.bestOdds,book:p.bestBook,player:p.player,market:p.market,target:null,at:Date.now()});
+  LS.set("pd.watch.live.v1",watch);renderToday();renderResearch()}
+ if(rm){watch.splice(+rm.dataset.rm,1);LS.set("pd.watch.live.v1",watch);renderResearch()}
+ if(a){const p=byId(a.dataset.ask);location.hash="intel";ask(`Research ${p.player} ${p.side} ${p.line} ${p.market} (id ${p.id}): give me the supporting and the opposing evidence.`)}
+});
+document.addEventListener("change",e=>{const t=e.target.closest("[data-t]");if(t){const v=t.value.trim().replace("−","-");watch[+t.dataset.t].target=/^[+-]?\d{3,4}$/.test(v)?+v:null;LS.set("pd.watch.live.v1",watch);renderResearch()}});
+
+// ---------- Intel (Claude API, your own key) ----------
+const MODEL="claude-sonnet-5-5";
+let key=LS.get("pd.key","");
+const note=()=>{document.getElementById("inote").textContent=key?"Intel reads the same live board you see.":"Add your Claude API key in Intel settings below to turn Intel on.";document.getElementById("keyb").open=!key};
+document.getElementById("keyf").addEventListener("submit",e=>{e.preventDefault();key=document.getElementById("keyi").value.trim();LS.set("pd.key",key);document.getElementById("keyi").value="";note()});
+document.getElementById("keyc").onclick=()=>{key="";LS.set("pd.key","");note()};
+const PROMPTS=()=>{const t=lgP().filter(p=>p.ev>0).sort((a,b)=>b.ev-a.ev)[0];return[
+ t?`Compare prices across books for ${t.player} ${t.market}`:"Compare prices across books for the top pick",
+ `Explain today's ${league} injury tags and who they affect`,
+ t?`Research ${t.player} ${t.side} ${t.line}: supporting and opposing evidence`:"Research the top pick",
+ `Which ${league} props look like traps, and why?`]};
+function renderPrompts(){document.getElementById("prompts").innerHTML="<b>Try asking</b>"+PROMPTS().map(q=>`<button data-q="${esc(q)}">${esc(q)}</button>`).join("")}
+document.getElementById("prompts").addEventListener("click",e=>{const b=e.target.closest("[data-q]");if(b)ask(b.dataset.q)});
+const log=document.getElementById("log"),hist=[];let busy=false;
+function fmt(t){return esc(t).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/^#+\s*(.+)$/gm,"<b>$1</b>")}
+function add(role,text){const d=document.createElement("div");d.className="msg "+role;if(role==="u")d.textContent=text;else d.innerHTML=fmt(text);log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+add("a","Hi, I'm Intel. Ask me about any prop on today's board. I can compare books, walk through injuries, or argue both sides of a pick.");
+const slim=p=>({id:p.id,league:p.league,player:p.player,pos:p.pos,team:p.team,opp:p.opp,game:p.game,start:p.start,market:p.market,line:p.line,last:p.last,lastDates:p.lastDates,recentAvg:p.mean,marketFairOver:p.fair,recentGamesOver:p.model,finalOver:p.prob,injury:p.injury,side:p.side,bestBook:p.bestBook,bestOdds:p.bestOdds,evPct:+(p.ev*100).toFixed(1)});
+const TOOLS=[
+ {name:"list_props",description:"Today's props for a league, best edges first. Returns up to 60.",input_schema:{type:"object",properties:{league:{type:"string",enum:["NFL","NBA"]},player:{type:"string",description:"Optional name filter"}},required:["league"]},run:({league:l,player})=>(B.leagues[l]?.props||[]).filter(p=>!player||p.player.toLowerCase().includes(player.toLowerCase())).sort((a,b)=>b.ev-a.ev).slice(0,60).map(slim)},
+ {name:"compare_books",description:"Every book's line and over/under price for one prop id.",input_schema:{type:"object",properties:{id:{type:"string"}},required:["id"]},run:({id})=>{const p=byId(id);return p?{player:p.player,market:p.market,mainLine:p.line,books:p.books}:{error:"No prop with that id"}}},
+ {name:"watchlist",description:"The viewer's saved props with saved price and current best price.",input_schema:{type:"object",properties:{}},run:()=>watch.map(w=>{const c=cur(w);return{player:w.player,market:w.market,side:w.side,saved:`${w.line} @ ${w.odds} (${w.book})`,now:c?`${c.line} @ ${c.odds} (${c.book})`:"off the board",target:w.target}})}];
+const SYS=()=>`You are Intel, the research assistant inside Prop Desk, a personal player-prop research app. Use the tools to read the live board (odds from The Odds API, stats and injuries from BALLDONTLIE, last updated ${B.leagues[league]?.updatedAt||"unknown"}); never invent numbers or news. Method: market fair chance = average no-vig chance across books at the main line; recent-games chance from a recency-weighted average of the last 8 games and a normal curve; final = 75% market + 25% recent games; EV = final chance × decimal payout − 1. Be concise (under 220 words), plain text, short lines; **bold** allowed. When researching a pick give supporting and opposing evidence, and say what the data can't see (role changes, weather, news after the last update). Never promise outcomes or tell the user to bet; this is research. If asked about gambling problems, mention 1-800-GAMBLER. League in view: ${league}. Today: ${new Date().toDateString()}.`;
+async function callClaude(messages){
+ const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+  body:JSON.stringify({model:MODEL,max_tokens:1200,system:SYS(),tools:TOOLS.map(({run,...t})=>t),messages})});
+ if(!r.ok){const t=await r.text();throw new Error(r.status===401?"That API key was rejected. Check it in Intel settings.":r.status===429?"Rate limited. Wait a minute and try again.":"Claude API error "+r.status+": "+t.slice(0,120))}
+ return r.json();
+}
+async function ask(q){
+ if(busy||!q.trim())return;add("u",q);
+ if(!key){add("a","Intel needs your Claude API key. Open Intel settings below, paste it in, and ask again.");document.getElementById("keyb").open=true;return}
+ busy=true;const out=add("a","Thinking…");
+ const msgs=[...hist.slice(-8),{role:"user",content:q}];
+ try{
+  for(let i=0;i<6;i++){
+   const res=await callClaude(msgs);msgs.push({role:"assistant",content:res.content});
+   if(res.stop_reason!=="tool_use"){const text=res.content.filter(c=>c.type==="text").map(c=>c.text).join("\n");out.innerHTML=fmt(text||"(no answer)");hist.push({role:"user",content:q},{role:"assistant",content:text});break}
+   out.textContent="Reading the board…";
+   msgs.push({role:"user",content:res.content.filter(c=>c.type==="tool_use").map(c=>{let r;try{r=TOOLS.find(t=>t.name===c.name).run(c.input||{})}catch(e){r={error:String(e.message||e)}}return{type:"tool_result",tool_use_id:c.id,content:JSON.stringify(r)}})});
+  }
+ }catch(e){out.textContent=e.message||"Intel couldn't answer that one. Try again."}
+ finally{busy=false;log.scrollTop=log.scrollHeight}}
+document.getElementById("askf").addEventListener("submit",e=>{e.preventDefault();const i=document.getElementById("askq");ask(i.value);i.value=""});
+
+note();setLg(league);route();load();
+}
+</script>
+</body>
+</html>
