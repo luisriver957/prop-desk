@@ -46,7 +46,7 @@ button{cursor:pointer}:focus-visible{outline:3px solid var(--acc);outline-offset
 </style>
 <nav class="nav"><div class="wrap">
  <a class="logo" href="#today"><svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="16" rx="13" ry="8.5" fill="#ff5a1f" transform="rotate(-30 16 16)"/><path d="M10 19l12-6M13 14.5l2 3M16 13l2 3M19 11.5l2 3" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>Prop Desk</a>
- <div class="tabs" id="tabs"><a href="#today">Today</a><a href="#odds">Odds</a><a href="#research">My Research</a><a href="#intel">Intel</a><a href="#method">Method</a></div>
+ <div class="tabs" id="tabs"><a href="#today">Today</a><a href="#odds">Odds</a><a href="#research">My Research</a><a href="#pickem">Pick'em</a><a href="#record">Record</a><a href="#intel">Intel</a><a href="#method">Method</a></div>
  <div class="lg" role="group" aria-label="League"><button data-lg="NFL">NFL</button><button data-lg="NBA">NBA</button></div>
 </div></nav>
 
@@ -182,6 +182,62 @@ td.r,th.r{text-align:right}
   <div class="prompts" id="prompts"><b>Try asking</b></div></div>
 </div></section>
 
+<!-- PICK'EM -->
+<style>
+.pk{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;margin-top:18px}
+@media(max-width:860px){.pk{grid-template-columns:1fr}}
+.pkc{background:var(--turf);color:var(--chalk);border-radius:18px;padding:20px}
+.pkc label{display:block;font-size:14px;opacity:.85;margin-top:12px}
+.pkc input,.pkc select{width:100%;min-height:44px;font-size:16px;padding:0 12px;border-radius:10px;border:0;background:var(--chalk);color:#0f1d17;margin-top:4px}
+.pre{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.pre button{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:none;color:var(--chalk);font-size:14px;font-weight:600}
+.be{font:700 clamp(40px,6vw,56px)/1 "Barlow Condensed";margin-top:14px}
+.row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center}
+.row.dim{opacity:.55}
+.row b.c{font:700 24px "Barlow Condensed"}
+.row button{min-height:40px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:none;font-weight:600}
+.row button.on{background:var(--ink);color:var(--bg)}
+.slip{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px;color:var(--ink)}
+.slip li{font-size:14px;margin:4px 0}
+</style>
+<section data-view="pickem" class="band" hidden><div class="wrap">
+ <h2>Pick'em: does it clear the bar?</h2>
+ <p class="mute" style="margin:6px 0 0;max-width:70ch">On pick'em apps every pick in an entry has to hit, so each one needs a much higher chance than at a sportsbook. Enter the payout your app shows. Only props whose chance clears the break-even are listed.</p>
+ <div class="pk"><div>
+  <div id="pklist"></div>
+  <p class="sample">Chances come from sportsbook prices on the same line. If the app's line is different, this doesn't apply. Picks from the same game can move together, which this doesn't account for.</p>
+ </div>
+ <aside class="pkc">
+  <b>Your entry</b>
+  <label for="legs">Number of picks</label><select id="legs"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
+  <label for="pay">Payout if all hit (× your entry)</label><input id="pay" type="number" step="0.1" min="1.1" value="3" inputmode="decimal">
+  <div class="pre" id="pre"><button data-p="2,2.5">2 picks 2.5×</button><button data-p="2,3">2 picks 3×</button><button data-p="3,5">3 picks 5×</button><button data-p="4,10">4 picks 10×</button></div>
+  <div class="be num" id="be"></div><div style="opacity:.85" id="bet">each pick must win at least</div>
+  <div class="slip" id="slip"></div>
+ </aside></div>
+</div></section>
+
+<!-- RECORD -->
+<style>
+.rc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+@media(max-width:700px){.rc{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.rc div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.rc b{font:700 clamp(30px,4vw,40px)/1 "Barlow Condensed";display:block}
+.rc span{font-size:14px;color:var(--mute)}
+.prog{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}.prog i{display:block;height:100%;background:var(--acc)}
+.res-w{color:var(--ov);font-weight:700}.res-l{color:#d2412b;font-weight:700}
+.brk{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:10px 0 24px}
+</style>
+<section data-view="record" class="band" hidden><div class="wrap">
+ <h2 id="rtitle">Prop Desk's record</h2>
+ <p class="mute" style="margin:6px 0 0;max-width:70ch">Every update saves the top 10 overs and unders before tip-off, then grades them against the box score once the game is over. These are the desk's picks, not your bets.</p>
+ <div class="rc" id="rcards"></div>
+ <div id="rprog"></div>
+ <div class="brk" id="rbrk"></div>
+ <h3>Recent picks</h3>
+ <div class="scroll" style="margin-top:10px"><table class="stack" id="rtab"></table></div>
+</div></section>
+
 <!-- METHOD -->
 <section data-view="method" class="band" hidden><div class="wrap" style="max-width:760px">
  <h2>How the desk works</h2>
@@ -214,6 +270,7 @@ const tier=ev=>ev>=.04?"Strong":ev>=.015?"Lean":"Thin";
 const when=s=>{const d=new Date(s);return d.toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})};
 const ago=s=>{const m=Math.round((Date.now()-new Date(s))/60000);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"};
 
+let H={picks:{}};
 let league=LS.get("pd.league","NFL"), watch=LS.get("pd.watch.live.v1",[]), B={leagues:{}};
 const lgP=()=>(B.leagues[league]?.props)||[];
 const byId=id=>{for(const l in B.leagues)for(const p of B.leagues[l].props||[])if(p.id===id)return p;return null};
@@ -221,6 +278,7 @@ const byId=id=>{for(const l in B.leagues)for(const p of B.leagues[l].props||[])i
 async function load(){
  try{const r=await fetch("data/board.json?t="+Date.now());if(!r.ok)throw 0;B=await r.json()}
  catch(e){document.getElementById("upd").textContent="Couldn't load the board. Try Refresh in a minute.";return}
+ try{const r=await fetch("data/history.json?t="+Date.now());if(r.ok)H=await r.json()}catch(e){}
  fillMkts();renderAll();
 }
 
@@ -287,9 +345,9 @@ function renderResearch(){
  document.getElementById("ctr").innerHTML=`<div><b>${watch.length}</b>Active watches</div><div><b>${ch}</b>Changes since saved</div><div><b>${tg}</b>Targets hit</div>`;
  document.getElementById("wl").innerHTML=rows||'<div class="empty">Nothing saved yet. Tap Watch on any pick to track its price. <a href="#today">Build your watchlist</a></div>';
 }
-function renderAll(){renderToday();renderOdds();renderResearch();renderPrompts()}
+function renderAll(){renderToday();renderOdds();renderResearch();renderPrompts();renderPick();renderRecord()}
 
-const views=["today","odds","research","intel","method"];
+const views=["today","odds","research","pickem","record","intel","method"];
 function route(){const h=location.hash.slice(1),v=views.includes(h)?h:"today";
  document.querySelectorAll("[data-view]").forEach(s=>s.hidden=s.dataset.view!==v);
  document.querySelectorAll("#tabs a").forEach(a=>{if(a.getAttribute("href")==="#"+v)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
@@ -353,6 +411,40 @@ async function ask(q){
  }catch(e){out.textContent=e.message||"Intel couldn't answer that one. Try again."}
  finally{busy=false;log.scrollTop=log.scrollHeight}}
 document.getElementById("askf").addEventListener("submit",e=>{e.preventDefault();const i=document.getElementById("askq");ask(i.value);i.value=""});
+
+// ---------- Pick'em ----------
+let slip=[];
+const pkIn=()=>{const legs=+document.getElementById("legs").value,pay=parseFloat(document.getElementById("pay").value)||0;return{legs,pay,be:pay>1?Math.pow(1/pay,1/legs):1}};
+const LP=LS.get("pd.pk",null);if(LP){document.getElementById("legs").value=LP.legs;document.getElementById("pay").value=LP.pay}
+function renderPick(){
+ const {legs,pay,be}=pkIn();LS.set("pd.pk",{legs,pay});
+ document.getElementById("be").textContent=be<1?(be*100).toFixed(1)+"%":"—";
+ const now=Date.now(),cands=lgP().filter(p=>Date.parse(p.start)>now).flatMap(p=>[{p,side:"Over",c:p.prob},{p,side:"Under",c:1-p.prob}]).sort((a,b)=>b.c-a.c);
+ const ok=cands.filter(x=>x.c>=be),show=ok.length?ok.slice(0,40):cands.slice(0,5);
+ const row=(x,dim)=>{const k=x.p.id+"|"+x.side,on=slip.some(s=>s.k===k);return`<div class="row${dim?" dim":""}"><div><b>${esc(x.p.player)}</b> ${x.side} ${x.p.line} ${esc(x.p.market)}<div class="mute" style="font-size:13px">${esc(x.p.game)} · ${esc(when(x.p.start))}${x.p.teammatesOut?" · usage bump":""}${x.p.injury?" · "+esc(x.p.injury.status):""}</div></div><div style="text-align:right"><b class="c num">${(x.c*100).toFixed(1)}%</b><div class="mute num" style="font-size:13px">${x.c>=be?"+":""}${((x.c-be)*100).toFixed(1)} vs bar</div></div><button data-pk="${esc(k)}" class="${on?"on":""}">${on?"Added":"Add"}</button></div>`};
+ document.getElementById("pklist").innerHTML=(ok.length?`<p><b>${ok.length}</b> ${ok.length===1?"prop clears":"props clear"} the ${(be*100).toFixed(1)}% bar right now.</p>`:`<div class="empty" style="margin-bottom:12px">Nothing on the ${esc(league)} board clears ${(be*100).toFixed(1)}% right now. That's common: it means this entry type has no edge tonight. The closest props are below, for reference only.</div>`)+show.map(x=>row(x,!ok.length)).join("");
+ const live=slip.map(s=>{const p=byId(s.id);return p&&{p,side:s.side,c:s.side==="Over"?p.prob:1-p.prob}}).filter(Boolean);
+ const all=live.reduce((a,x)=>a*x.c,1),evv=pay*all-1;
+ document.getElementById("slip").innerHTML=live.length?`<b>Your slip (${live.length} of ${legs})</b><ul style="padding-left:18px;margin:8px 0">${live.map(x=>`<li>${esc(x.p.player)} ${x.side} ${x.p.line} ${esc(x.p.market)} · ${(x.c*100).toFixed(0)}%</li>`).join("")}</ul>${live.length===legs?`<div>Chance all hit: <b class="num">${(all*100).toFixed(1)}%</b></div><div>Expected return per $20: <b class="num ${evv>=0?"up":"dn"}">${evv>=0?"+":"−"}$${Math.abs(evv*20).toFixed(2)}</b></div>`:`<div class="mute">Add ${legs-live.length} more to see the chance all hit.</div>`}<button class="btn" style="margin-top:10px" id="clr">Clear slip</button>`:`<span class="mute">Tap Add on props to build a slip and see its real chance of hitting.</span>`;
+}
+document.getElementById("legs").onchange=renderPick;document.getElementById("pay").oninput=renderPick;
+document.getElementById("pre").addEventListener("click",e=>{const b=e.target.closest("[data-p]");if(!b)return;const[l,p]=b.dataset.p.split(",");document.getElementById("legs").value=l;document.getElementById("pay").value=p;renderPick()});
+document.addEventListener("click",e=>{const b=e.target.closest("[data-pk]");if(b){const k=b.dataset.pk,i=slip.findIndex(s=>s.k===k);if(i>=0)slip.splice(i,1);else{const[id,side]=k.split("|");slip.push({k,id,side})}renderPick()}if(e.target.id==="clr"){slip=[];renderPick()}});
+
+// ---------- Record ----------
+const clvGood=h=>{const o=h.open,c=h.close;if(!o||!c)return null;if(c.line!==o.line)return h.side==="Over"?c.line>o.line:c.line<o.line;if(c.odds===o.odds)return null;return imp(c.odds)>imp(o.odds)};
+function tally(list){const w=list.filter(h=>h.result==="win").length,l=list.filter(h=>h.result==="loss").length;return{w,l,p:w+l?w/(w+l):null}}
+function renderRecord(){
+ const all=Object.values(H.picks||{}).sort((a,b)=>b.start.localeCompare(a.start));
+ const g=all.filter(h=>h.result==="win"||h.result==="loss"),t=tally(g),pend=all.filter(h=>!h.result).length;
+ const moved=all.map(clvGood).filter(v=>v!==null),cg=moved.filter(Boolean).length;
+ document.getElementById("rcards").innerHTML=`<div><b class="num">${t.w}–${t.l}</b><span>graded record</span></div><div><b class="num">${t.p==null?"—":(t.p*100).toFixed(1)+"%"}</b><span>win rate (break-even at −110 is 52.4%)</span></div><div><b class="num">${moved.length?Math.round(cg/moved.length*100)+"%":"—"}</b><span>lines that moved our way before tip-off</span></div><div><b>${pend}</b><span>picks waiting for results</span></div>`;
+ const n=g.length;document.getElementById("rprog").innerHTML=`<div class="prog"><i style="width:${Math.min(100,n)}%"></i></div><div class="mute" style="font-size:14px">${n<100?`${n} of 100 graded picks. Until then, the record is mostly luck.`:`${n} graded picks: enough to start trusting the trend.`}</div>`;
+ const grp=(title,fn,keys)=>`<div><h3>${title}</h3><table><tr><th></th><th class="r">W–L</th><th class="r">Win %</th></tr>${keys.map(k=>{const x=tally(g.filter(h=>fn(h)===k));return`<tr><td>${esc(k)}</td><td class="r num">${x.w}–${x.l}</td><td class="r num">${x.p==null?"—":(x.p*100).toFixed(0)+"%"}</td></tr>`}).join("")}</table></div>`;
+ document.getElementById("rbrk").innerHTML=grp("By league",h=>h.league,["NFL","NBA"])+grp("By side",h=>h.side,["Over","Under"])+grp("By edge",h=>h.tier,["Strong","Lean","Thin"])+grp("Usage bump",h=>h.usage?"Tagged":"Not tagged",["Tagged","Not tagged"]);
+ const recent=all.slice(0,60);
+ document.getElementById("rtab").innerHTML=`<tr><th>Game</th><th>Pick</th><th class="r">Picked at</th><th class="r">Closed at</th><th class="r">Actual</th><th>Result</th></tr>`+(recent.map(h=>{const r=h.result;return`<tr><td>${esc(new Date(h.start).toLocaleDateString([], {month:"short",day:"numeric"}))} · ${esc(h.game)}</td><td><b>${esc(h.player)}</b> ${h.side} ${esc(h.market)}</td><td class="r num">${h.open.line} @ ${fo(h.open.odds)}</td><td class="r num">${h.close.line} @ ${fo(h.close.odds)}</td><td class="r num">${h.actual??"—"}</td><td>${r==="win"?'<span class="res-w">Win</span>':r==="loss"?'<span class="res-l">Loss</span>':r?esc(r==="void"?"Void ("+(h.reason||"")+")":r):'<span class="mute">Pending</span>'}</td></tr>`}).join("")||`<tr><td colspan="6" class="mute">No picks saved yet. The next update starts the record.</td></tr>`);
+}
 
 note();setLg(league);route();load();
 }

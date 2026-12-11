@@ -13,6 +13,7 @@ const RESERVE = +(process.env.CREDIT_RESERVE || 1500); // stop pulling odds belo
 const LEAGUES_ON = (process.env.LEAGUES || "NFL,NBA").split(",").map(s => s.trim());
 const BDL_DELAY = +(process.env.BDL_DELAY_MS ?? 1100); // ALL-STAR plan allows 60 requests a minute
 const OUT = path.resolve("docs/data/board.json");
+const HIST = path.resolve("docs/data/history.json");
 // Offshore books: shown in the odds table, never picked as the best price.
 const OFFSHORE = new Set((process.env.EXCLUDE_BOOKS || "bovada,betonlineag,mybookieag,lowvig,betus").split(","));
 const MODEL_WEIGHT = 0.15, MODEL_CAP = 0.03; // recent games move the market view by at most 3 points
@@ -253,7 +254,7 @@ function price(p, L, info) {
     side, bestBook: best.book, bestOdds: best.odds, ev: r3(best.ev),
     over: { book: bo.book, odds: bo.odds, ev: r3(bo.ev) }, under: { book: bu.book, odds: bu.odds, ev: r3(bu.ev) },
     books: p.books.map(b => ({ book: b.title, point: b.point, over: b.over, under: b.under })),
-    matched: !!bp,
+    matched: !!bp, bdlId: bp?.id ?? null,
     teammatesOut: outMates.length ? outMates : undefined,
   };
 }
@@ -281,6 +282,68 @@ for (const lg of Object.keys(LEAGUES)) {
     if (prev.leagues?.[lg]) board.leagues[lg] = { ...prev.leagues[lg], stale: true };
   }
 }
+// ---------- results tracker ----------
+// Saves the top picks before each game starts (first and last price seen), then grades them
+// against the box score once the game is over.
+const TOP_N = 10;
+let hist = { picks: {} };
+try { hist = JSON.parse(fs.readFileSync(HIST, "utf8")); } catch {}
+const nowMs = Date.now();
+const etDate = s => new Date(s).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+const tierOf = ev => (ev >= 0.04 ? "Strong" : ev >= 0.015 ? "Lean" : "Thin");
+for (const [lg, data] of Object.entries(board.leagues)) {
+  if (data.stale || !LEAGUES_ON.includes(lg)) continue;
+  const live = data.props.filter(p => Date.parse(p.start) > nowMs);
+  const top = new Set();
+  for (const side of ["Over", "Under"])
+    live.filter(p => p.side === side && p.ev > 0).sort((a, b) => b.ev - a.ev).slice(0, TOP_N).forEach(p => top.add(p.id + "|" + side));
+  for (const p of live) {
+    for (const side of ["Over", "Under"]) {
+      const key = p.id + "|" + side, s = side === "Over" ? p.over : p.under, h = hist.picks[key];
+      if (!h && !top.has(key)) continue;
+      const snap = { line: p.line, odds: s.odds, book: s.book, at: board.updatedAt };
+      if (!h) {
+        hist.picks[key] = { key, id: p.id, league: lg, player: p.player, bdlId: p.bdlId, team: p.team, opp: p.opp, game: p.game, start: p.start,
+          marketKey: p.marketKey, market: p.market, side, open: snap, close: snap, ev: p.ev, prob: side === "Over" ? p.prob : 1 - p.prob,
+          tier: tierOf(p.ev), usage: !!p.teammatesOut };
+      } else {
+        h.close = snap;
+        if (top.has(key)) { h.ev = p.ev; h.prob = side === "Over" ? p.prob : 1 - p.prob; h.tier = tierOf(p.ev); h.usage = !!p.teammatesOut; }
+      }
+    }
+  }
+}
+// grade finished games
+const pending = Object.values(hist.picks).filter(h => !h.result && Date.parse(h.start) < nowMs - 3.5 * 3600e3);
+for (const lg of Object.keys(LEAGUES)) {
+  const L = LEAGUES[lg], mine = pending.filter(h => h.league === lg && LEAGUES_ON.includes(lg));
+  const ids = [...new Set(mine.map(h => h.bdlId).filter(Boolean))];
+  const rows = [];
+  try {
+    for (let i = 0; i < ids.length; i += 25) {
+      const seasons = [...new Set(mine.map(h => L.season(new Date(h.start))))];
+      rows.push(...await bdlAll(L.statsPath, { "player_ids[]": ids.slice(i, i + 25), "seasons[]": seasons }, 15));
+    }
+  } catch (e) { warnings.push(`${lg} grading: ${e.message}`); continue; }
+  for (const h of mine) {
+    if (!h.bdlId) { h.result = "void"; h.reason = "no stats match"; continue; }
+    const d = etDate(h.start);
+    const row = rows.find(s => s.player?.id === h.bdlId && (String(s.game?.date || "").slice(0, 10) === d ||
+      Math.abs(Date.parse(s.game?.date) - Date.parse(h.start)) < 12 * 3600e3));
+    if (!row) { if (Date.parse(h.start) < nowMs - 40 * 3600e3) { h.result = "void"; h.reason = "no box score"; } continue; }
+    if (!L.played(row)) { h.result = "void"; h.reason = "did not play"; continue; }
+    const v = L.markets[h.marketKey][1](row);
+    if (typeof v !== "number") continue;
+    h.actual = v;
+    const line = h.close.line;
+    h.result = v === line ? "push" : (h.side === "Over") === (v > line) ? "win" : "loss";
+  }
+}
+// keep 150 days
+for (const [k, h] of Object.entries(hist.picks)) if (Date.parse(h.start) < nowMs - 150 * 864e5) delete hist.picks[k];
+hist.updatedAt = board.updatedAt;
+fs.writeFileSync(HIST, JSON.stringify(hist));
+
 board.credits = credits;
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(OUT, JSON.stringify(board));
