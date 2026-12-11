@@ -205,10 +205,11 @@ td.r,th.r{text-align:right}
  <p class="mute" style="margin:6px 0 0;max-width:70ch">On pick'em apps every pick in an entry has to hit, so each one needs a much higher chance than at a sportsbook. Enter the payout your app shows. Only props whose chance clears the break-even are listed.</p>
  <div class="pk"><div>
   <div id="pklist"></div>
-  <p class="sample">Chances come from sportsbook prices on the same line. If the app's line is different, this doesn't apply. Picks from the same game can move together, which this doesn't account for.</p>
+  <p class="sample">Chances come from sportsbook prices, moved to the pick'em app's line when it differs. Lines are from the last update; check the app shows the same number before picking. Goblin and demon lines aren't included. Picks from the same game can move together, which this doesn't account for.</p>
  </div>
  <aside class="pkc">
   <b>Your entry</b>
+  <label for="src">Lines from</label><select id="src"><option value="pp">PrizePicks</option><option value="ud">Underdog</option><option value="sb">Sportsbooks (main line)</option></select>
   <label for="legs">Number of picks</label><select id="legs"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
   <label for="pay">Payout if all hit (× your entry)</label><input id="pay" type="number" step="0.1" min="1.1" value="3" inputmode="decimal">
   <div class="pre" id="pre"><button data-p="2,2.5">2 picks 2.5×</button><button data-p="2,3">2 picks 3×</button><button data-p="3,5">3 picks 5×</button><button data-p="4,10">4 picks 10×</button></div>
@@ -414,20 +415,22 @@ document.getElementById("askf").addEventListener("submit",e=>{e.preventDefault()
 
 // ---------- Pick'em ----------
 let slip=[];
-const pkIn=()=>{const legs=+document.getElementById("legs").value,pay=parseFloat(document.getElementById("pay").value)||0;return{legs,pay,be:pay>1?Math.pow(1/pay,1/legs):1}};
-const LP=LS.get("pd.pk",null);if(LP){document.getElementById("legs").value=LP.legs;document.getElementById("pay").value=LP.pay}
+const pkIn=()=>{const src=document.getElementById("src").value,legs=+document.getElementById("legs").value,pay=parseFloat(document.getElementById("pay").value)||0;return{src,legs,pay,be:pay>1?Math.pow(1/pay,1/legs):1}};
+const SRCN={pp:"PrizePicks",ud:"Underdog",sb:"sportsbook"};
+const pkLine=(p,src)=>src==="sb"?{line:p.line,over:p.prob}:p.dfs?.[src]||null;
+const LP=LS.get("pd.pk",null);if(LP){if(LP.src)document.getElementById("src").value=LP.src;document.getElementById("legs").value=LP.legs;document.getElementById("pay").value=LP.pay}
 function renderPick(){
- const {legs,pay,be}=pkIn();LS.set("pd.pk",{legs,pay});
+ const {src,legs,pay,be}=pkIn();LS.set("pd.pk",{src,legs,pay});
  document.getElementById("be").textContent=be<1?(be*100).toFixed(1)+"%":"—";
- const now=Date.now(),cands=lgP().filter(p=>Date.parse(p.start)>now).flatMap(p=>[{p,side:"Over",c:p.prob},{p,side:"Under",c:1-p.prob}]).sort((a,b)=>b.c-a.c);
+ const now=Date.now(),withL=lgP().filter(p=>Date.parse(p.start)>now).map(p=>({p,L:pkLine(p,src)})).filter(x=>x.L),cands=withL.flatMap(({p,L})=>[{p,L,side:"Over",c:L.over},{p,L,side:"Under",c:1-L.over}]).sort((a,b)=>b.c-a.c);
  const ok=cands.filter(x=>x.c>=be),show=ok.length?ok.slice(0,40):cands.slice(0,5);
- const row=(x,dim)=>{const k=x.p.id+"|"+x.side,on=slip.some(s=>s.k===k);return`<div class="row${dim?" dim":""}"><div><b>${esc(x.p.player)}</b> ${x.side} ${x.p.line} ${esc(x.p.market)}<div class="mute" style="font-size:13px">${esc(x.p.game)} · ${esc(when(x.p.start))}${x.p.teammatesOut?" · usage bump":""}${x.p.injury?" · "+esc(x.p.injury.status):""}</div></div><div style="text-align:right"><b class="c num">${(x.c*100).toFixed(1)}%</b><div class="mute num" style="font-size:13px">${x.c>=be?"+":""}${((x.c-be)*100).toFixed(1)} vs bar</div></div><button data-pk="${esc(k)}" class="${on?"on":""}">${on?"Added":"Add"}</button></div>`};
- document.getElementById("pklist").innerHTML=(ok.length?`<p><b>${ok.length}</b> ${ok.length===1?"prop clears":"props clear"} the ${(be*100).toFixed(1)}% bar right now.</p>`:`<div class="empty" style="margin-bottom:12px">Nothing on the ${esc(league)} board clears ${(be*100).toFixed(1)}% right now. That's common: it means this entry type has no edge tonight. The closest props are below, for reference only.</div>`)+show.map(x=>row(x,!ok.length)).join("");
- const live=slip.map(s=>{const p=byId(s.id);return p&&{p,side:s.side,c:s.side==="Over"?p.prob:1-p.prob}}).filter(Boolean);
+ const row=(x,dim)=>{const k=x.p.id+"|"+x.side,on=slip.some(s=>s.k===k);return`<div class="row${dim?" dim":""}"><div><b>${esc(x.p.player)}</b> ${x.side} ${x.L.line} ${esc(x.p.market)}<div class="mute" style="font-size:13px">${src!=="sb"?esc(SRCN[src])+" line"+(x.L.line!==x.p.line?" (books: "+x.p.line+")":"")+" · ":""}${esc(x.p.game)} · ${esc(when(x.p.start))}${x.p.teammatesOut?" · usage bump":""}${x.p.injury?" · "+esc(x.p.injury.status):""}</div></div><div style="text-align:right"><b class="c num">${(x.c*100).toFixed(1)}%</b><div class="mute num" style="font-size:13px">${x.c>=be?"+":""}${((x.c-be)*100).toFixed(1)} vs bar</div></div><button data-pk="${esc(k)}" class="${on?"on":""}">${on?"Added":"Add"}</button></div>`};
+ if(!withL.length){document.getElementById("pklist").innerHTML=`<div class="empty">No ${esc(SRCN[src])} lines on the ${esc(league)} board yet. They arrive with the next update, or the app hasn't posted this slate.</div>`}else document.getElementById("pklist").innerHTML=(ok.length?`<p><b>${ok.length}</b> ${ok.length===1?"prop clears":"props clear"} the ${(be*100).toFixed(1)}% bar right now.</p>`:`<div class="empty" style="margin-bottom:12px">Nothing on the ${esc(league)} board clears ${(be*100).toFixed(1)}% right now. That's common: it means this entry type has no edge tonight. The closest props are below, for reference only.</div>`)+show.map(x=>row(x,!ok.length)).join("");
+ const live=slip.map(s=>{const p=byId(s.id),L=p&&pkLine(p,src);return L&&{p,L,side:s.side,c:s.side==="Over"?L.over:1-L.over}}).filter(Boolean);
  const all=live.reduce((a,x)=>a*x.c,1),evv=pay*all-1;
- document.getElementById("slip").innerHTML=live.length?`<b>Your slip (${live.length} of ${legs})</b><ul style="padding-left:18px;margin:8px 0">${live.map(x=>`<li>${esc(x.p.player)} ${x.side} ${x.p.line} ${esc(x.p.market)} · ${(x.c*100).toFixed(0)}%</li>`).join("")}</ul>${live.length===legs?`<div>Chance all hit: <b class="num">${(all*100).toFixed(1)}%</b></div><div>Expected return per $20: <b class="num ${evv>=0?"up":"dn"}">${evv>=0?"+":"−"}$${Math.abs(evv*20).toFixed(2)}</b></div>`:`<div class="mute">Add ${legs-live.length} more to see the chance all hit.</div>`}<button class="btn" style="margin-top:10px" id="clr">Clear slip</button>`:`<span class="mute">Tap Add on props to build a slip and see its real chance of hitting.</span>`;
+ document.getElementById("slip").innerHTML=live.length?`<b>Your slip (${live.length} of ${legs})</b><ul style="padding-left:18px;margin:8px 0">${live.map(x=>`<li>${esc(x.p.player)} ${x.side} ${x.L.line} ${esc(x.p.market)} · ${(x.c*100).toFixed(0)}%</li>`).join("")}</ul>${live.length===legs?`<div>Chance all hit: <b class="num">${(all*100).toFixed(1)}%</b></div><div>Expected return per $20: <b class="num ${evv>=0?"up":"dn"}">${evv>=0?"+":"−"}$${Math.abs(evv*20).toFixed(2)}</b></div>`:`<div class="mute">Add ${legs-live.length} more to see the chance all hit.</div>`}<button class="btn" style="margin-top:10px" id="clr">Clear slip</button>`:`<span class="mute">Tap Add on props to build a slip and see its real chance of hitting.</span>`;
 }
-document.getElementById("legs").onchange=renderPick;document.getElementById("pay").oninput=renderPick;
+document.getElementById("legs").onchange=renderPick;document.getElementById("src").onchange=renderPick;document.getElementById("pay").oninput=renderPick;
 document.getElementById("pre").addEventListener("click",e=>{const b=e.target.closest("[data-p]");if(!b)return;const[l,p]=b.dataset.p.split(",");document.getElementById("legs").value=l;document.getElementById("pay").value=p;renderPick()});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-pk]");if(b){const k=b.dataset.pk,i=slip.findIndex(s=>s.k===k);if(i>=0)slip.splice(i,1);else{const[id,side]=k.split("|");slip.push({k,id,side})}renderPick()}if(e.target.id==="clr"){slip=[];renderPick()}});
 

@@ -16,6 +16,9 @@ const OUT = path.resolve("docs/data/board.json");
 const HIST = path.resolve("docs/data/history.json");
 // Offshore books: shown in the odds table, never picked as the best price.
 const OFFSHORE = new Set((process.env.EXCLUDE_BOOKS || "bovada,betonlineag,mybookieag,lowvig,betus").split(","));
+// Up to 10 named books cost the same credits as one region. DFS sites are shown but never used for the fair price or picked as "best".
+const BOOKMAKERS = process.env.BOOKMAKERS ?? "draftkings,fanduel,betmgm,williamhill_us,betrivers,fanatics,bovada,betonlineag,prizepicks,underdog";
+const DFS = new Set(["prizepicks", "underdog", "pick6", "betr_us_dfs", "dabble_au"]);
 const MODEL_WEIGHT = 0.15, MODEL_CAP = 0.03; // recent games move the market view by at most 3 points
 
 if (!ODDS_KEY || !BDL_KEY) { console.error("Missing ODDS_API_KEY or BDL_API_KEY"); process.exit(1); }
@@ -61,6 +64,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const dec = o => (o > 0 ? 1 + o / 100 : 1 + 100 / -o);
 const imp = o => 1 / dec(o);
 const Phi = z => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; };
+const invPhi = p => { // Acklam's approximation
+  p = Math.min(0.999, Math.max(0.001, p));
+  const a = [-39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472, 2.50662827745924],
+    b = [-54.4760987982241, 161.585836858041, -155.698979859887, 66.8013118877197, -13.2806815528857],
+    c = [-0.00778489400243029, -0.322396458041136, -2.40075827716184, -2.54973253934373, 4.37466414146497, 2.93816398269878],
+    d = [0.00778469570904146, 0.32246712907004, 2.445134137143, 3.75440866190742], pl = 0.02425;
+  if (p < pl) { const q = Math.sqrt(-2 * Math.log(p)); return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+  if (p > 1 - pl) { const q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+  const q = p - 0.5, r = q * q;
+  return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+};
 const iso = d => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/[.'’-]/g, "").replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").replace(/\s+/g, " ").trim();
@@ -116,9 +130,13 @@ async function pullOdds(L, lg) {
     if (credits != null && credits < RESERVE) { warnings.push(`${lg}: stopped pulling odds to keep ${RESERVE} credits in reserve.`); break; }
     let data;
     try {
-      data = await oddsGet(`/v4/sports/${L.sport}/events/${ev.id}/odds`, {
-        regions: "us", markets: Object.keys(L.markets).join(","), oddsFormat: "american",
-      });
+      const q = { markets: Object.keys(L.markets).join(","), oddsFormat: "american" };
+      try { data = await oddsGet(`/v4/sports/${L.sport}/events/${ev.id}/odds`, BOOKMAKERS ? { ...q, bookmakers: BOOKMAKERS } : { ...q, regions: "us" }); }
+      catch (e) {
+        if (!BOOKMAKERS || !/ 4(22|00) /.test(e.message)) throw e;
+        warnings.push(`${lg}: book list refused, fell back to US region (no PrizePicks lines).`);
+        data = await oddsGet(`/v4/sports/${L.sport}/events/${ev.id}/odds`, { ...q, regions: "us" });
+      }
     } catch (e) { warnings.push(`${lg}: ${e.message}`); continue; }
     games.push({ id: ev.id, home: ev.home_team, away: ev.away_team, start: ev.commence_time });
     for (const bk of data.bookmakers || []) {
@@ -136,7 +154,7 @@ async function pullOdds(L, lg) {
           if (!props.has(id)) props.set(id, { id, league: lg, eventId: ev.id, marketKey: m.key, market: L.markets[m.key][0], player: b.player, home: ev.home_team, away: ev.away_team, start: ev.commence_time, books: [] });
           const p = props.get(id);
           if (!p.books.some(x => x.book === bk.key && x.point === b.point))
-            p.books.push({ book: bk.key, title: bk.title, point: b.point, over: b.over, under: b.under, updated: m.last_update });
+            p.books.push({ dfs: DFS.has(bk.key), book: bk.key, title: bk.title, point: b.point, over: b.over, under: b.under, updated: m.last_update });
         }
       }
     }
@@ -204,9 +222,11 @@ async function pullPlayers(L, lg, names) {
 // ---------- pricing ----------
 function price(p, L, info) {
   const counts = {};
-  p.books.forEach(b => (counts[b.point] = (counts[b.point] || 0) + 1));
+  const sb = p.books.filter(b => !b.dfs);
+  if (!sb.length) return null; // DFS-only prop: no sportsbook price to judge it by
+  sb.forEach(b => (counts[b.point] = (counts[b.point] || 0) + 1));
   const line = +Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
-  const main = p.books.filter(b => b.point === line);
+  const main = sb.filter(b => b.point === line);
   const fair = main.reduce((a, b) => a + imp(b.over) / (imp(b.over) + imp(b.under)), 0) / main.length;
 
   const bp = info.match[p.player];
@@ -232,6 +252,14 @@ function price(p, L, info) {
   let shift = model == null ? 0 : Math.max(-MODEL_CAP, Math.min(MODEL_CAP, MODEL_WEIGHT * (model - fair)));
   if (outMates.length && shift < 0) shift = 0; // recent games were played with that teammate; don't lean under
   const prob = fair + shift;
+  // Chance at a DFS site's line, if it differs: normal curve centred so the main line gives `prob`.
+  const sdUse = sd || (line < 15 ? Math.sqrt(Math.max(line, 0.5)) * 1.2 : 0.3 * line);
+  const mu = line + sdUse * invPhi(prob);
+  const dfs = p.books.filter(b => b.dfs).reduce((o, b) => {
+    const k = b.book === "prizepicks" ? "pp" : b.book === "underdog" ? "ud" : b.book;
+    if (!o[k]) o[k] = { line: b.point, over: r3(1 - Phi((b.point - mu) / sdUse)) };
+    return o;
+  }, {});
 
   let bo = null, bu = null;
   const legal = main.filter(b => !OFFSHORE.has(b.book));
@@ -253,7 +281,8 @@ function price(p, L, info) {
     injury: tagged ? { status: tagged.status, note: String(tagged.note).slice(0, 160) } : null,
     side, bestBook: best.book, bestOdds: best.odds, ev: r3(best.ev),
     over: { book: bo.book, odds: bo.odds, ev: r3(bo.ev) }, under: { book: bu.book, odds: bu.odds, ev: r3(bu.ev) },
-    books: p.books.map(b => ({ book: b.title, point: b.point, over: b.over, under: b.under })),
+    books: p.books.map(b => ({ book: b.title, point: b.point, over: b.over, under: b.under, dfs: b.dfs || undefined })),
+    dfs: Object.keys(dfs).length ? dfs : undefined,
     matched: !!bp, bdlId: bp?.id ?? null,
     teammatesOut: outMates.length ? outMates : undefined,
   };

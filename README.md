@@ -45,6 +45,10 @@ Note: GitHub Pages on a free account needs the repository to be **public**. Your
 4. **Final chance:** the market view, nudged by 15% of the gap to recent games and never more than 3 points (market only if the player can't be matched to stats).
 5. **Edge:** final chance × payout at each book − stake. Best licensed US book per side (offshore books are listed but never picked; change `EXCLUDE_BOOKS` to adjust). Strong ≥ 4%, Lean ≥ 1.5%.
 
+## Books
+
+The updater asks for 10 named books (8 sportsbooks plus PrizePicks and Underdog), which costs the same as one region. PrizePicks and Underdog lines feed the Pick'em tab only; they're never used for the fair price or picked as the best price. Change the list with the `BOOKMAKERS` environment variable (comma-separated Odds API bookmaker keys; keep it at 10 or fewer).
+
 ## Settings
 
 In `.github/workflows/update.yml`:
