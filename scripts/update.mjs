@@ -257,7 +257,11 @@ function price(p, L, info) {
   const mu = line + sdUse * invPhi(prob);
   const dfs = p.books.filter(b => b.dfs).reduce((o, b) => {
     const k = b.book === "prizepicks" ? "pp" : b.book === "underdog" ? "ud" : b.book;
-    if (!o[k]) o[k] = { line: b.point, over: r3(1 - Phi((b.point - mu) / sdUse)) };
+    if (o[k]) return o;
+    if (Number.isInteger(b.point)) { // whole-number line: exactly that number is a tie, not a win
+      const over = 1 - Phi((b.point + 0.5 - mu) / sdUse), under = Phi((b.point - 0.5 - mu) / sdUse);
+      o[k] = { line: b.point, over: r3(over), under: r3(under), tie: r3(Math.max(0, 1 - over - under)) };
+    } else o[k] = { line: b.point, over: r3(1 - Phi((b.point - mu) / sdUse)) };
     return o;
   }, {});
 

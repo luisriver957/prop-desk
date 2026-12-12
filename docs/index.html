@@ -206,7 +206,7 @@ td.r,th.r{text-align:right}
  <div class="pk"><div>
   <div class="tools" style="margin-top:0"><input id="pkq" type="search" placeholder="Find a player" aria-label="Find a player in pick'em"></div>
   <div id="pklist"></div>
-  <p class="sample">Chances come from sportsbook prices, moved to the pick'em app's line when it differs. Lines are from the last update; check the app shows the same number before picking. Goblin and demon lines aren't included. Picks from the same game can move together, which this doesn't account for.</p>
+  <p class="sample">Chances come from sportsbook prices, moved to the pick'em app's line when it differs. Lines are from the last update; check the app shows the same number before picking. Goblin and demon lines aren't included. On whole-number lines (like 4), landing exactly on the number is a tie, so it isn't counted as a win. Picks from the same game can move together, which this doesn't account for.</p>
  </div>
  <aside class="pkc">
   <b>Your entry</b>
@@ -418,17 +418,17 @@ document.getElementById("askf").addEventListener("submit",e=>{e.preventDefault()
 let slip=LS.get("pd.slip",[]);
 const pkIn=()=>{const src=document.getElementById("src").value,legs=+document.getElementById("legs").value,pay=parseFloat(document.getElementById("pay").value)||0;return{src,legs,pay,be:pay>1?Math.pow(1/pay,1/legs):1}};
 const SRCN={pp:"PrizePicks",ud:"Underdog",sb:"sportsbook"};
-const pkLine=(p,src)=>src==="sb"?{line:p.line,over:p.prob}:p.dfs?.[src]||null;
+const pkLine=(p,src)=>{const L=src==="sb"?{line:p.line,over:p.prob}:p.dfs?.[src];return L?{...L,under:L.under??1-L.over}:null};
 const LP=LS.get("pd.pk",null);if(LP){if(LP.src)document.getElementById("src").value=LP.src;document.getElementById("legs").value=LP.legs;document.getElementById("pay").value=LP.pay}
 function renderPick(){
  const {src,legs,pay,be}=pkIn();LS.set("pd.pk",{src,legs,pay});
  document.getElementById("be").textContent=be<1?(be*100).toFixed(1)+"%":"—";
- const now=Date.now(),withL=lgP().filter(p=>Date.parse(p.start)>now).map(p=>({p,L:pkLine(p,src)})).filter(x=>x.L),cands=withL.flatMap(({p,L})=>[{p,L,side:"Over",c:L.over},{p,L,side:"Under",c:1-L.over}]).sort((a,b)=>b.c-a.c);
+ const now=Date.now(),withL=lgP().filter(p=>Date.parse(p.start)>now).map(p=>({p,L:pkLine(p,src)})).filter(x=>x.L),cands=withL.flatMap(({p,L})=>[{p,L,side:"Over",c:L.over},{p,L,side:"Under",c:L.under}]).sort((a,b)=>b.c-a.c);
  const qq=(document.getElementById("pkq").value||"").toLowerCase().trim(),ok=cands.filter(x=>x.c>=be);
  const show=qq?cands.filter(x=>(x.p.player+" "+x.p.team).toLowerCase().includes(qq)).slice(0,40):ok.length?ok.slice(0,40):cands.slice(0,15);LS.set("pd.slip",slip);
- const row=(x,dim)=>{const k=x.p.id+"|"+x.side,on=slip.some(s=>s.k===k);return`<div class="row${dim?" dim":""}"><div><b>${esc(x.p.player)}</b> ${x.side} ${x.L.line} ${esc(x.p.market)}<div class="mute" style="font-size:13px">${src!=="sb"?esc(SRCN[src])+" line"+(x.L.line!==x.p.line?" (books: "+x.p.line+")":"")+" · ":""}${esc(x.p.game)} · ${esc(when(x.p.start))}${x.p.teammatesOut?" · usage bump":""}${x.p.injury?" · "+esc(x.p.injury.status):""}</div></div><div style="text-align:right"><b class="c num">${(x.c*100).toFixed(1)}%</b><div class="mute num" style="font-size:13px">${x.c>=be?"+":""}${((x.c-be)*100).toFixed(1)} vs bar</div></div><button data-pk="${esc(k)}" class="${on?"on":""}">${on?"Added":"Add"}</button></div>`};
+ const row=(x,dim)=>{const k=x.p.id+"|"+x.side,on=slip.some(s=>s.k===k);return`<div class="row${dim?" dim":""}"><div><b>${esc(x.p.player)}</b> ${x.side} ${x.L.line} ${esc(x.p.market)}<div class="mute" style="font-size:13px">${src!=="sb"?esc(SRCN[src])+" line"+(x.L.line!==x.p.line?" (books: "+x.p.line+")":"")+" · ":""}${esc(x.p.game)} · ${esc(when(x.p.start))}${x.L.tie?" · "+(x.L.tie*100).toFixed(0)+"% chance of a tie":""}${x.p.teammatesOut?" · usage bump":""}${x.p.injury?" · "+esc(x.p.injury.status):""}</div></div><div style="text-align:right"><b class="c num">${(x.c*100).toFixed(1)}%</b><div class="mute num" style="font-size:13px">${x.c>=be?"+":""}${((x.c-be)*100).toFixed(1)} vs bar</div></div><button data-pk="${esc(k)}" class="${on?"on":""}">${on?"Added":"Add"}</button></div>`};
  if(!withL.length){document.getElementById("pklist").innerHTML=`<div class="empty">No ${esc(SRCN[src])} lines on the ${esc(league)} board yet. They arrive with the next update, or the app hasn't posted this slate.</div>`}else document.getElementById("pklist").innerHTML=(ok.length?`<p><b>${ok.length}</b> ${ok.length===1?"prop clears":"props clear"} the ${(be*100).toFixed(1)}% bar right now.</p>`:`<div class="empty" style="margin-bottom:12px">Nothing on the ${esc(league)} board clears ${(be*100).toFixed(1)}% right now. That's common: it means this entry type has no edge tonight. The 15 closest props are below for reference, or search for a player above.</div>`)+show.map(x=>row(x,x.c<be)).join("")+(qq&&!show.length?`<div class="empty">No ${esc(SRCN[src])} line for that player on the board.</div>`:"");
- const live=slip.map(s=>{const p=byId(s.id),L=p&&pkLine(p,src);return L&&{p,L,side:s.side,c:s.side==="Over"?L.over:1-L.over}}).filter(Boolean);
+ const live=slip.map(s=>{const p=byId(s.id),L=p&&pkLine(p,src);return L&&{p,L,side:s.side,c:s.side==="Over"?L.over:L.under}}).filter(Boolean);
  const all=live.reduce((a,x)=>a*x.c,1),evv=pay*all-1;
  document.getElementById("slip").innerHTML=live.length?`<b>Your slip (${live.length} of ${legs})</b><ul style="padding-left:18px;margin:8px 0">${live.map(x=>`<li>${esc(x.p.player)} ${x.side} ${x.L.line} ${esc(x.p.market)} · ${(x.c*100).toFixed(0)}%</li>`).join("")}</ul>${live.length===legs?`<div>Chance all hit: <b class="num">${(all*100).toFixed(1)}%</b></div><div>Expected return per $20: <b class="num ${evv>=0?"up":"dn"}">${evv>=0?"+":"−"}$${Math.abs(evv*20).toFixed(2)}</b></div>`:`<div class="mute">Add ${legs-live.length} more to see the chance all hit.</div>`}<button class="btn" style="margin-top:10px" id="clr">Clear slip</button>`:`<span class="mute">Tap Add on props to build a slip and see its real chance of hitting.</span>`;
 }
