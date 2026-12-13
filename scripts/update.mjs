@@ -303,8 +303,11 @@ for (const lg of Object.keys(LEAGUES)) {
   try {
     const { games, props } = await pullOdds(L, lg);
     console.log(`${lg}: ${games.length} games, ${props.length} props, credits left ${credits}`);
-    const info = props.length ? await pullPlayers(L, lg, [...new Set(props.map(p => p.player))])
-      : { match: {}, games: {}, injuries: {}, teams: {}, keyOut: {} };
+    let info = { match: {}, games: {}, injuries: {}, teams: {}, keyOut: {} };
+    if (props.length) {
+      try { info = await pullPlayers(L, lg, [...new Set(props.map(p => p.player))]); }
+      catch (e) { warnings.push(`${lg} stats unavailable (${e.message}); using sportsbook prices only, no injury tags.`); }
+    }
     const priced = props.map(p => price(p, L, info)).filter(Boolean);
     const unmatched = priced.filter(p => !p.matched).length;
     if (unmatched) warnings.push(`${lg}: ${unmatched} props had no stats match; they use market prices only.`);
