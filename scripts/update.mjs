@@ -29,13 +29,13 @@ const LEAGUES = {
     activePath: "/nfl/v1/players/active", injPath: "/nfl/v1/player_injuries",
     season: d => (d.getUTCMonth() >= 7 ? d.getUTCFullYear() : d.getUTCFullYear() - 1),
     markets: {
-      player_pass_yds: ["Passing yards", s => s.passing_yards],
+      player_pass_yds: ["Passing yards", s => s.passing_yards, l => Math.max(0.27 * l, 50)],
       player_pass_tds: ["Passing TDs", s => s.passing_touchdowns],
-      player_rush_yds: ["Rushing yards", s => s.rushing_yards],
+      player_rush_yds: ["Rushing yards", s => s.rushing_yards, l => Math.max(0.55 * l, 12)],
       player_rush_attempts: ["Rush attempts", s => s.rushing_attempts],
       player_receptions: ["Receptions", s => s.receptions],
-      player_reception_yds: ["Receiving yards", s => s.receiving_yards],
-      player_rush_reception_yds: ["Rush + rec yards", s => (s.rushing_yards ?? 0) + (s.receiving_yards ?? 0)],
+      player_reception_yds: ["Receiving yards", s => s.receiving_yards, l => Math.max(0.55 * l, 12)],
+      player_rush_reception_yds: ["Rush + rec yards", s => (s.rushing_yards ?? 0) + (s.receiving_yards ?? 0), l => Math.max(0.5 * l, 15)],
     },
     played: s => true,
     // A teammate counts as "key" if his recent average reaches one of these.
@@ -244,7 +244,8 @@ function price(p, L, info) {
     if (tagged && !/probable/i.test(tagged.status)) mean *= 0.94;
     const m = vals.reduce((a, b) => a + b) / vals.length;
     const sdv = Math.sqrt(vals.reduce((a, v) => a + (v - m) ** 2, 0) / (vals.length - 1));
-    sd = Math.max(sdv * 1.25, Math.sqrt(Math.max(mean, 0.5)) * 1.2, 0.3 * Math.max(mean, line));
+    const fl = L.markets[p.marketKey][2];
+    sd = fl ? Math.max(sdv * 1.25, fl(line)) : Math.max(sdv * 1.25, Math.sqrt(Math.max(mean, 0.5)) * 1.2, 0.3 * Math.max(mean, line));
     model = 1 - Phi((line - mean) / sd);
   }
   const team0 = bp?.team?.abbreviation || "";
@@ -253,7 +254,9 @@ function price(p, L, info) {
   if (outMates.length && shift < 0) shift = 0; // recent games were played with that teammate; don't lean under
   const prob = fair + shift;
   // Chance at a DFS site's line, if it differs: normal curve centred so the main line gives `prob`.
-  const sdUse = sd || (line < 15 ? Math.sqrt(Math.max(line, 0.5)) * 1.2 : 0.3 * line);
+  // Game-to-game spread: per-market floor for yardage (wide), otherwise counting-stat rule.
+  const floorFn = L.markets[p.marketKey][2];
+  const sdUse = Math.max(sd || 0, floorFn ? floorFn(line) : (line < 15 ? Math.sqrt(Math.max(line, 0.5)) * 1.2 : 0.3 * line));
   const mu = line + sdUse * invPhi(prob);
   const dfs = p.books.filter(b => b.dfs).reduce((o, b) => {
     const k = b.book === "prizepicks" ? "pp" : b.book === "underdog" ? "ud" : b.book;
